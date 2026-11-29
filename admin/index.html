@@ -79,6 +79,9 @@
   .field label { display:block; font-size:12.5px; color:#64748b; margin-bottom:5px; }
   .field input { width:100%; height:38px; padding:0 11px; border:1px solid var(--line); border-radius:8px; font-size:14px; background:#fafbfd; }
   .field select { width:100%; height:38px; padding:0 11px; border:1px solid var(--line); border-radius:8px; font-size:14px; background:#fafbfd; }
+  .field .check-line { display:flex; align-items:center; gap:8px; font-size:13.5px; color:#1e2a3d; margin-bottom:0; cursor:pointer; }
+  .field input[type="checkbox"] { width:auto; height:auto; margin:0; padding:0; border:0; border-radius:0; background:transparent; }
+  .field .hint { font-size:12px; color:#94a3b8; margin-top:4px; line-height:1.5; }
   .dialog .foot { display:flex; justify-content:flex-end; gap:10px; margin-top:18px; }
   .login-box { max-width:380px; margin:8vh auto 0; }
   .login-box h1 { text-align:center; }
@@ -371,6 +374,11 @@
     <div class="field"><label>域名</label><input id="fDomain" placeholder="如 www.example.com" autocomplete="off"></div>
     <div class="field"><label>备注（可选）</label><input id="fRemark" placeholder="如 主站 / 官网" autocomplete="off"></div>
     <div class="field"><label>反代地址（可选）</label><input id="fUpstream" placeholder="如 127.0.0.1:8080，留空仅签发证书" autocomplete="off"></div>
+    <div class="field">
+      <label>HTTP 跳转</label>
+      <label class="check-line"><input type="checkbox" id="fRedirect"><span>访问 HTTP 时重定向到 HTTPS（301）</span></label>
+      <div class="hint">开启后 Caddy 会额外监听 80 端口，若宿主机 80 已被 nginx / 面板占用则会跳转失败。</div>
+    </div>
     <div class="foot">
       <button class="btn" id="btnCancel" type="button">取消</button>
       <button class="btn primary" id="btnSave" type="button">保存</button>
@@ -1661,7 +1669,7 @@
       return '<div class="row">'
         + '<div class="main"><b>' + esc(item.domain) + '</b>'
         + '<span class="badge ' + esc(item.status || 'pending') + '">' + statusText(item.status) + '</span>'
-        + '<span class="meta">到期：' + esc(expiry) + esc(days) + (item.upstream ? ' · 反代：' + esc(item.upstream) : '') + (item.remark ? ' · ' + esc(item.remark) : '') + '</span></div>'
+        + '<span class="meta">到期：' + esc(expiry) + esc(days) + (item.upstream ? ' · 反代：' + esc(item.upstream) : '') + (item.redirectHttp ? ' · HTTP→HTTPS' : '') + (item.remark ? ' · ' + esc(item.remark) : '') + '</span></div>'
         + '<div class="actions">'
         + '<button class="btn" data-edit="' + esc(item.domain) + '" type="button">编辑</button>'
         + '<button class="btn danger" data-del="' + esc(item.domain) + '" type="button">删除</button>'
@@ -1684,6 +1692,7 @@
     $('fDomain').value = editing ? editing.domain : '';
     $('fRemark').value = editing ? (editing.remark || '') : '';
     $('fUpstream').value = editing ? (editing.upstream || '') : '';
+    $('fRedirect').checked = editing ? !!editing.redirectHttp : false;
     $('mask').classList.add('show');
     $('fDomain').focus();
   }
@@ -1695,7 +1704,8 @@
       originalDomain: editing ? editing.domain : '',
       domain: $('fDomain').value.trim(),
       remark: $('fRemark').value.trim(),
-      upstream: $('fUpstream').value.trim()
+      upstream: $('fUpstream').value.trim(),
+      redirectHttp: $('fRedirect').checked
     };
     if (!payload.domain) { msg('请填写域名', true); return; }
     $('btnSave').disabled = true;
@@ -1708,7 +1718,12 @@
       cache = (res.data && res.data.domains) || [];
       render();
       closeDialog();
-      msg(editing ? '域名已更新，证书将自动申请' : '域名已添加，证书将自动申请');
+      var rl = res.data && res.data.reload;
+      if (rl && !rl.ok && !rl.skipped) {
+        msg('域名已保存，但 Caddy 重载失败：' + (rl.message || '未知错误') + '（开启 HTTP 跳转时常见原因是 80 端口被占用）。稍后配置有变化会再尝试重载。', true);
+      } else {
+        msg(editing ? '域名已更新，证书将自动申请' : '域名已添加，证书将自动申请');
+      }
     }).catch(function (e) { msg(e.message, true); })
       .then(function () { $('btnSave').disabled = false; });
   }
@@ -1720,7 +1735,12 @@
         if (!res.ok) throw new Error((res.data && res.data.message) || '删除失败');
         cache = (res.data && res.data.domains) || [];
         render();
-        msg('域名已删除');
+        var rl = res.data && res.data.reload;
+        if (rl && !rl.ok && !rl.skipped) {
+          msg('域名已删除，但 Caddy 重载失败：' + (rl.message || '未知错误') + '。', true);
+        } else {
+          msg('域名已删除');
+        }
       }).catch(function (e) { msg(e.message, true); });
   }
 

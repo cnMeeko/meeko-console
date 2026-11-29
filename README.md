@@ -135,6 +135,8 @@ docker build \
 | 端口 | 协议 | 用途 |
 |------|------|------|
 | 443 | TCP/UDP | Caddy HTTPS（证书签发与域名反代） |
+| 80 | TCP | 可选：勾选了「HTTP→HTTPS 重定向」的域名才会监听（可用 `http_port` 改成高位端口，见下） |
+| 8980 | TCP | 可选：`Caddyfile` 里设置了 `http_port 8980` 时，Caddy 的 HTTP 跳转站点监听这里而非 80 |
 | 9443 | TCP | 控制台 Web 入口（Caddy 反代到容器内 Node 9600） |
 | 11010–11012 | TCP/UDP | EasyTier 组网监听端口 |
 | 8024 | TCP | NPS 桥接端口（`npc` 客户端连接用） |
@@ -178,6 +180,19 @@ docker build \
 ### SSL 证书
 
 在「SSL 证书」标签页添加域名，可填写反向代理目标（如 `127.0.0.1:8080`），留空则仅签发证书。保存后 Caddy 自动申请证书并生效。
+
+反代地址下方可勾选「访问 HTTP 时重定向到 HTTPS（301）」：勾选后该域名额外生成一个监听 80 的站点，把 `http://域名` 301 跳到 `https://域名`，路径和查询串原样保留。
+
+- 未勾选时不监听 80，沿用 `Caddyfile` 全局的 `auto_https disable_redirects`
+- 勾选后 Caddy 需要监听一个 HTTP 端口；默认就是 80，**若宿主机 80 已被 nginx / 宝塔面板占用**，在 `Caddyfile` 全局块里设置 `http_port 8980`（仓库默认已带上），Caddy 改听 8980，重载就能成功，不会再报 `listen tcp :80: bind: address already in use`，容器重启也不会因为抢 80 而起不来
+- 80 上的跳转此时由占用方执行：nginx 里写一个 `server { listen 80; server_name 域名列表; return 301 https://$host$request_uri; }`，或按下文的自动同步脚本维护
+- 保存后同步重载 Caddy，错误信息直接在面板里显示，无需再去翻容器日志
+
+**宿主机 80 被占用时的推荐做法**：面板只负责证书与 443 反代，80 的跳转交给 nginx，并且按面板域名自动同步——新增域名不用再手改 nginx：
+
+- 脚本 `/root/meeko-redirect-sync.sh` 读 `console-data/domains.json`，生成 `/www/server/panel/vhost/nginx/meeko-http-redirect.conf`（`server_name` 就是面板里的全部域名），内容变化才 `nginx -t && reload`，失败自动回滚
+- 加一条 cron：`* * * * * /root/meeko-redirect-sync.sh >/var/log/meeko-redirect-sync.log 2>&1`
+- 效果：面板里加/删域名，一分钟内 80 的 301 列表自动跟上
 
 ### DDNS 动态解析
 
@@ -317,7 +332,7 @@ docker tag ghcr.io/cnmeeko/meeko-console:0.3.0 meeko-console:latest
 | 构建阶段拉取 `caddy` / `node` / `easytier` 镜像超时 | 国内访问 Docker Hub 受限 | 用 `CADDY_IMAGE` / `NODE_IMAGE` / `ALPINE_IMAGE` / `EASYTIER_IMAGE` 换加速源，或配置 `registry-mirrors` |
 | `docker: 'compose' is not a docker command` | 只装了旧版 docker-compose 或未装 compose 插件 | 安装 `docker-compose-plugin`，`deploy.sh` 会自动兼容 v1 |
 | 证书一直 pending，Caddy 日志报 DNS / 连接失败 | 域名未解析到本机、80/443 被防火墙拦截、或 DNS 有 CDN 代理 | 确认 A 记录指向本机公网 IP，放行 443，Cloudflare 记录设为 DNS-only |
-| Caddy 日志 `listen tcp :80: bind: address already in use` | 宿主机上 nginx / 宝塔面板等已占用 80，而 Caddy 给域名站点默认会加一个 HTTP->HTTPS 跳转监听 | 已在 `Caddyfile` 全局块加 `auto_https disable_redirects`（本仓库默认已加），证书走 TLS-ALPN，不需要 80 |
+| Caddy 日志 `listen tcp :80: bind: address already in use` | 宿主机上 nginx / 宝塔面板等已占用 80。全局已加 `auto_https disable_redirects`（本仓库默认已加），只有手动勾选了「HTTP→HTTPS 重定向」的域名才会监听 80 | 未勾选跳转时不监听 80，证书走 TLS-ALPN；确实需要跳转就先停掉占用 80 的程序，或在 nginx 上自行配置跳转 |
 | 反代到宿主机服务 502 | 目标服务只监听 `127.0.0.1` 之外的地址或端口不对 | host 模式下直接填 `127.0.0.1:端口` 即可，无需 `host.docker.internal` |
 
 迁移提示：从桥接模式切换到 host 模式后，历史配置里如果存过 `host.docker.internal`，启动时会被自动纠正为 `127.0.0.1`，无需手工改 `domains.caddy`。

@@ -2,6 +2,19 @@
 
 版本号以仓库根目录的 [`VERSION`](./VERSION) 为准，镜像标签由 CI 自动按该版本生成。
 
+## 0.3.13 — 2026-11-29
+
+### 新增
+
+- **SSL 证书域名支持 HTTP→HTTPS 重定向**：添加 / 编辑域名时，反代地址下方新增「访问 HTTP 时重定向到 HTTPS（301）」开关。勾选后为该域名额外生成 `http://域名` 站点并跳转到 `https://域名`（路径和查询串原样保留）；未勾选时仍不监听 80，沿用 `Caddyfile` 全局的 `auto_https disable_redirects`。
+- **保存域名后立即重载 Caddy**：面板直接反馈重载结果，无需等轮询 reloader 的 2 秒间隔。勾选重定向而宿主机 80 端口被 nginx / 宝塔面板占用时，保存时就会提示 `bind: address already in use` 之类的错误，不再静默失败；重载失败不影响旧配置继续运行，entrypoint 的轮询 reloader 仍会兜底重试。
+
+### 优化
+
+- 域名列表的元信息新增 `HTTP→HTTPS` 标记，便于一眼看出哪些域名开了跳转。
+- **`Caddyfile` 全局块默认带上 `http_port 8980`**：宿主机 80 被 nginx / 宝塔面板占用时，Caddy 的 HTTP 跳转站点改听 8980，勾选重定向不会再因 `bind :80` 失败，也避免了「配置写进去、容器一重启 Caddy 起不来、443 全挂」的隐患。80 上的跳转此时由占用方（nginx）执行。
+- README 补充宿主机 80 被占用时的推荐做法：nginx 跳转列表按面板 `domains.json` 自动同步（`/root/meeko-redirect-sync.sh` + cron），新增域名不用再手改 nginx。
+
 ## 0.3.12 — 2026-11-28
 
 ### 优化

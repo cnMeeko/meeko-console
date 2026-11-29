@@ -71,12 +71,15 @@ function privateUrl(accessKey, secretKey, domain, key, ttl) {
   return url + '&token=' + accessKey + ':' + sign;
 }
 
-function httpsRequest(method, target, headers, body) {
+function httpsRequest(method, target, headers, body, depth) {
+  const level = depth || 0;
   return new Promise(function (resolve, reject) {
     const u = new URL(target);
-    const req = https.request({
+    // 下载域名的解析结果可能是 http://（七牛 80 端口）也可能是 https://，按 URL 协议选模块
+    const lib = u.protocol === 'http:' ? require('http') : https;
+    const req = lib.request({
       hostname: u.hostname,
-      port: u.port || 443,
+      port: u.port || (u.protocol === 'http:' ? 80 : 443),
       path: u.pathname + u.search,
       method: method,
       headers: headers || {}
@@ -84,6 +87,13 @@ function httpsRequest(method, target, headers, body) {
       const chunks = [];
       res.on('data', function (c) { chunks.push(c); });
       res.on('end', function () {
+        // 跟随一次跳转（http 站点常被 301 到 https），只跟一次，避免死循环
+        const loc = res.headers && res.headers.location;
+        if (level === 0 && loc && res.statusCode >= 300 && res.statusCode < 400) {
+          const next = loc.indexOf('http') === 0 ? loc : new URL(loc, target).toString();
+          resolve(httpsRequest(method, next, headers, body, 1));
+          return;
+        }
         resolve({ status: res.statusCode, headers: res.headers, body: Buffer.concat(chunks) });
       });
     });
@@ -149,6 +159,12 @@ function saveQiniuConfig(input) {
   };
   if (!cfg.bucket) throw new Error('请填写 Bucket 名称');
   if (!cfg.accessKey || !cfg.secretKey) throw new Error('请填写 AccessKey 和 SecretKey');
+  if (/qiniup\.com|qiniuapi\.com|qiniuio\.com/i.test(cfg.domain)) {
+    throw new Error('下载域名不能填上传/接口域名（up-*.qiniup.com），请填七牛里绑定的加速域名，例如 a.350628.xyz');
+  }
+  if (cfg.domain && !/^[A-Za-z0-9][A-Za-z0-9.-]*$/.test(cfg.domain)) {
+    throw new Error('下载域名格式不对：只填域名本身，例如 a.350628.xyz（不要带端口、不要带 http://）');
+  }
   if (cfg.prefix && !/^[A-Za-z0-9._\-\/]+$/.test(cfg.prefix)) throw new Error('前缀只能包含字母数字和 . _ - /');
   if (cfg.prefix && cfg.prefix.slice(-1) !== '/') cfg.prefix += '/';
   if (!cfg.prefix) cfg.prefix = 'ssl-console-backup/';
@@ -289,52 +305,92 @@ function multipartUpload(url, fields, fileBuffer, fileName) {
   }, body);
 }
 
+// 七牛在上传时如果区域填错会直接告诉你正确域名：incorrect region, please use up-as0.qiniup.com
+function regionIdFromUpError(text) {
+  const m = String(text || '').match(/up-([a-z0-9-]+)\.qiniup\.com/i);
+  return m && REGIONS[m[1]] ? m[1] : '';
+}
+
 async function uploadToQiniu(buffer, key) {
   const cfg = readQiniuConfig();
   if (!cfg.accessKey || !cfg.secretKey || !cfg.bucket) throw new Error('请先配置七牛云 AccessKey / SecretKey / Bucket');
-  const region = REGIONS[cfg.region || DEFAULT_REGION] || REGIONS[DEFAULT_REGION];
-  const token = uploadToken(cfg.accessKey, cfg.secretKey, cfg.bucket, key, 3600);
-  const r = await multipartUpload('https://' + region.up, { token: token, key: key }, buffer, key);
-  let json = null;
-  try { json = JSON.parse(r.body.toString('utf8')); } catch (e) {}
-  if (r.status !== 200) {
-    throw new Error('七牛云上传失败 HTTP ' + r.status + ': ' + (json && json.error || r.body.toString('utf8')));
+  let regionId = REGIONS[cfg.region] ? cfg.region : DEFAULT_REGION;
+  let lastError = '';
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const region = REGIONS[regionId];
+    const token = uploadToken(cfg.accessKey, cfg.secretKey, cfg.bucket, key, 3600);
+    const r = await multipartUpload('https://' + region.up, { token: token, key: key }, buffer, key);
+    let json = null;
+    try { json = JSON.parse(r.body.toString('utf8')); } catch (e) {}
+    if (r.status === 200) {
+      return { key: key, size: buffer.length, result: json };
+    }
+    const text = r.body.toString('utf8');
+    lastError = 'HTTP ' + r.status + ': ' + (json && json.error || text);
+    // 区域填错时按七牛给的正确域名自动纠正并写回配置，第二次重试即可成功
+    const better = regionIdFromUpError(text);
+    if (attempt === 0 && better && better !== regionId) {
+      writeQiniuConfig(Object.assign({}, cfg, { region: better }));
+      regionId = better;
+      continue;
+    }
+    break;
   }
-  return { key: key, size: buffer.length, result: json };
+  throw new Error('七牛云上传失败 ' + lastError);
 }
 
 async function listQiniu() {
   const cfg = readQiniuConfig();
   if (!cfg.accessKey || !cfg.secretKey || !cfg.bucket) throw new Error('请先配置七牛云 AccessKey / SecretKey / Bucket');
-  const region = REGIONS[cfg.region || DEFAULT_REGION] || REGIONS[DEFAULT_REGION];
   const qs = 'bucket=' + encodeURIComponent(cfg.bucket)
     + '&prefix=' + encodeURIComponent(cfg.prefix || '')
     + '&limit=100';
   const pathWithQuery = '/list?' + qs;
   const auth = manageToken(cfg.accessKey, cfg.secretKey, pathWithQuery);
-  const r = await httpsRequest('GET', 'https://' + region.rsf + pathWithQuery, { Authorization: auth });
-  let json = null;
-  try { json = JSON.parse(r.body.toString('utf8')); } catch (e) {}
-  if (r.status !== 200) {
-    throw new Error('七牛云列表失败 HTTP ' + r.status + ': ' + (json && json.error || r.body.toString('utf8')));
+  const cur = REGIONS[cfg.region] ? cfg.region : DEFAULT_REGION;
+  // 先按配置区域试，不通就依次试其它区域，命中后把正确区域写回配置
+  const order = [cur].concat(Object.keys(REGIONS).filter(function (id) { return id !== cur; }));
+  let lastError = '';
+  for (let i = 0; i < order.length; i++) {
+    const id = order[i];
+    const region = REGIONS[id];
+    const r = await httpsRequest('GET', 'https://' + region.rsf + pathWithQuery, { Authorization: auth });
+    let json = null;
+    try { json = JSON.parse(r.body.toString('utf8')); } catch (e) {}
+    if (r.status === 200) {
+      if (id !== cur) writeQiniuConfig(Object.assign({}, cfg, { region: id }));
+      const items = (json && json.items) || [];
+      return items.map(function (it) {
+        return {
+          key: it.key,
+          size: it.fsize || 0,
+          putTime: it.putTime ? new Date(it.putTime / 10000).toISOString() : '',
+          hash: it.hash || ''
+        };
+      }).sort(function (a, b) { return b.putTime.localeCompare(a.putTime); });
+    }
+    lastError = 'HTTP ' + r.status + ': ' + (json && json.error || r.body.toString('utf8'));
   }
-  const items = (json && json.items) || [];
-  return items.map(function (it) {
-    return {
-      key: it.key,
-      size: it.fsize || 0,
-      putTime: it.putTime ? new Date(it.putTime / 10000).toISOString() : '',
-      hash: it.hash || ''
-    };
-  }).sort(function (a, b) { return b.putTime.localeCompare(a.putTime); });
+  throw new Error('七牛云列表失败 ' + lastError);
 }
 
 async function restoreFromQiniu(key) {
   const cfg = readQiniuConfig();
   if (!cfg.accessKey || !cfg.secretKey || !cfg.bucket) throw new Error('请先配置七牛云 AccessKey / SecretKey / Bucket');
   if (!cfg.domain) throw new Error('请先配置七牛云下载域名（Domain）');
+  if (/qiniup\.com|qiniuapi\.com|qiniuio\.com/i.test(cfg.domain)) {
+    throw new Error('下载域名填成了上传/接口域名（up-*.qiniup.com 之类），请改成七牛绑定的加速域名，例如 a.350628.xyz');
+  }
   const url = privateUrl(cfg.accessKey, cfg.secretKey, cfg.domain, key, 3600);
-  const r = await httpsRequest('GET', url, {});
+  let r;
+  try {
+    r = await httpsRequest('GET', url, {});
+  } catch (e) {
+    if (/certificate|CERT/i.test(String(e && e.message))) {
+      throw new Error('下载失败：' + cfg.domain + ' 的 HTTPS 证书无效或已过期，请先修好该域名的证书（例如让 a.350628.xyz 由面板 Caddy 签发），或改用未强制 HTTPS 的下载域名');
+    }
+    throw e;
+  }
   if (r.status !== 200) {
     throw new Error('七牛云下载失败 HTTP ' + r.status);
   }

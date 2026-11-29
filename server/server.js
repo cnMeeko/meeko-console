@@ -126,7 +126,60 @@ function writeSnippet(list) {
     lines.push('}');
     lines.push('');
   });
+
+  // 显式的 HTTP->HTTPS 跳转站点：只在勾选了重定向的域名上生成，
+  // 未勾选时不会监听 80 端口（沿用 Caddyfile 全局的 auto_https disable_redirects）
+  const redirects = list.filter(function (item) { return item.redirectHttp; });
+  if (redirects.length) {
+    redirects.forEach(function (item) {
+      lines.push('# ' + item.domain + ' - HTTP 重定向到 HTTPS');
+      lines.push('http://' + item.domain + ' {');
+      lines.push('\tredir https://' + item.domain + '{uri} permanent');
+      lines.push('}');
+      lines.push('');
+    });
+  }
+
   fs.writeFileSync(CADDY_SNIPPET, lines.join('\n'));
+}
+
+// 立即重载 Caddy，把配置错误（如 80 端口被占用）直接反馈给面板；
+// 失败时不影响已写入的配置，entrypoint 里的轮询 reloader 仍会兜底重试
+function reloadCaddy() {
+  return new Promise(function (resolve) {
+    const cmd = process.env.CADDY_BIN || 'caddy';
+    let proc;
+    try {
+      proc = spawn(cmd, ['reload', '--config', CADDYFILE, '--adapter', 'caddyfile', '--address', '127.0.0.1:2019'],
+        { stdio: ['ignore', 'pipe', 'pipe'] });
+    } catch (e) {
+      return resolve({ ok: false, skipped: true, message: '' });
+    }
+    let out = '';
+    // 兜底超时：避免 caddy 卡住时面板请求一直挂着
+    const timer = setTimeout(function () {
+      try { proc.kill('SIGKILL'); } catch (e) { /* 忽略 */ }
+      resolve({ ok: false, skipped: false, message: 'caddy reload 超时（8 秒无响应）' });
+    }, 8000);
+    proc.stdout.on('data', function (chunk) { out += chunk; });
+    proc.stderr.on('data', function (chunk) { out += chunk; });
+    proc.once('error', function () {
+      clearTimeout(timer);
+      resolve({ ok: false, skipped: true, message: '' });
+    });
+    proc.once('close', function (code) {
+      clearTimeout(timer);
+      resolve({ ok: code === 0, skipped: false, message: out.trim().slice(0, 400) });
+    });
+  });
+}
+
+// 域名变更后统一写盘 + 重载，返回给前端的附加信息
+async function applyDomains(list) {
+  writeDomains(list);
+  writeSnippet(list);
+  const reload = await reloadCaddy();
+  return { domains: list.map(decorate), reload: reload };
 }
 
 function formatDate(date) {
@@ -170,6 +223,7 @@ function decorate(item) {
     domain: item.domain,
     remark: item.remark || '',
     upstream: item.upstream || '',
+    redirectHttp: !!item.redirectHttp,
     status: st.status,
     notAfter: st.notAfter,
     daysLeft: st.daysLeft
@@ -253,7 +307,8 @@ function domainPayload(body) {
   return {
     domain: normalizeDomain(body.domain),
     remark: String(body.remark || '').trim(),
-    upstream: normalizeUpstream(body.upstream)
+    upstream: normalizeUpstream(body.upstream),
+    redirectHttp: !!body.redirectHttp
   };
 }
 
@@ -375,9 +430,7 @@ async function handle(req, res, route, url) {
       return send(res, 400, { message: '该域名已存在' });
     }
     list.push(item);
-    writeDomains(list);
-    writeSnippet(list);
-    return send(res, 200, { domains: list.map(decorate) });
+    return send(res, 200, await applyDomains(list));
   }
 
   if (route === '/domains' && req.method === 'PUT') {
@@ -395,9 +448,7 @@ async function handle(req, res, route, url) {
       return send(res, 400, { message: '该域名已被主配置占用' });
     }
     list[index] = item;
-    writeDomains(list);
-    writeSnippet(list);
-    return send(res, 200, { domains: list.map(decorate) });
+    return send(res, 200, await applyDomains(list));
   }
 
   if (route === '/domains' && req.method === 'DELETE') {
@@ -406,9 +457,7 @@ async function handle(req, res, route, url) {
     const list = readDomains();
     const next = list.filter(function (i) { return i.domain !== domain; });
     if (next.length === list.length) return send(res, 404, { message: '域名不存在' });
-    writeDomains(next);
-    writeSnippet(next);
-    return send(res, 200, { domains: next.map(decorate) });
+    return send(res, 200, await applyDomains(next));
   }
 
   if (route === '/account' && req.method === 'PUT') {

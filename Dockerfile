@@ -18,7 +18,7 @@ ARG NPS_VERSION=0.26.10
 ARG TARGETARCH=amd64
 
 # 版本号由 CI 读取 VERSION 文件传入，本地构建时用默认值
-ARG VERSION=0.3.12
+ARG VERSION=0.3.15
 # 镜像角色标识：本镜像内置 Caddy / EasyTier / NPS 服务端，属于装在服务器上的服务端版
 ARG EDITION=server
 LABEL org.opencontainers.image.title="meeko-console" \
@@ -75,5 +75,5 @@ ENV PORT=9600 \
     NPS_WEB_PORT=18080 \
     NPS_BRIDGE_PORT=8024
 
-EXPOSE 443 443/udp 9443 8024 8024/udp
+EXPOSE 80 443 443/udp 9443 8024 8024/udp
 CMD ["/app/entrypoint.sh"]

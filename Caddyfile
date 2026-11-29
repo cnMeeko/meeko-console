@@ -9,6 +9,11 @@
 	# 宿主机常被 nginx 等程序占用 80；证书走 TLS-ALPN（HTTP 验证已关闭），
 	# 关闭自动 HTTP->HTTPS 跳转后 Caddy 只监听 443/9443，不会抢占 80
 	auto_https disable_redirects
+	# 面板里勾选「HTTP→HTTPS」时 Caddy 会额外监听 HTTP 端口。宿主机 80 若被
+	# nginx / 宝塔面板占用，直接听 80 会导致 reload 报 bind 失败、容器重启时
+	# Caddy 起不来（443 全挂）。改听高位端口后配置永远能加载，80 上的跳转
+	# 交给 nginx（见 /root/meeko-redirect-sync.sh，按面板域名自动同步）。
+	http_port 8980
 }
 
 # 控制台与 Caddy 在同一个容器内，直接走本机回环
