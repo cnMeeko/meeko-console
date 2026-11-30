@@ -1,0 +1,113 @@
+name: 跟随 EasyTier 内核更新
+
+# 作用：每天检查上游 easytier/easytier 的 latest 镜像是否变化（digest 变了 = 内核真的换了），
+# 变了就更新基线文件并主动触发一次镜像构建，让面板镜像里的 easytier-core 跟上上游。
+on:
+  schedule:
+    # 每天 UTC 03:17（北京时间 11:17），错开整点避免 GitHub 排队高峰
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: easytier-watch
+  cancel-in-progress: false
+
+permissions:
+  contents: write   # 更新基线文件并提交
+  actions: write    # 主动触发 docker-build.yml
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 查询上游 latest 镜像 digest
+        id: up
+        shell: bash
+        run: |
+          set -euo pipefail
+          digest=""
+          # 优先用 Docker Hub 官方 API：digest 变化才代表内核真的换了（含重传补丁）
+          if json=$(curl -fsSL --retry 3 --max-time 30 \
+                "https://hub.docker.com/v2/repositories/easytier/easytier/tags/latest" 2>/dev/null); then
+            digest=$(printf '%s' "$json" | jq -r '.digest // empty')
+            echo "dockerhub digest=${digest}"
+          fi
+          # Docker Hub 不可用时回退到 GitHub release 版本号
+          if [ -z "${digest}" ] || [ "${digest}" = "null" ]; then
+            tag=$(curl -fsSL --retry 3 --max-time 30 \
+              "https://api.github.com/repos/easytier/easytier/releases/latest" | jq -r '.tag_name // empty')
+            if [ -z "${tag}" ] || [ "${tag}" = "null" ]; then
+              echo "上游信息全部取不到，本次跳过" >&2
+              exit 0
+            fi
+            digest="release:${tag}"
+            echo "fallback to release tag=${tag}"
+          fi
+          echo "digest=${digest}" >> "${GITHUB_OUTPUT}"
+
+      - name: 对比基线
+        id: cmp
+        shell: bash
+        run: |
+          set -euo pipefail
+          base=""
+          if [ -f .github/easytier-baseline ]; then
+            base="$(tr -d ' \r\n\t' < .github/easytier-baseline)"
+          fi
+          echo "baseline=${base:-<empty>}"
+          echo "upstream=${{ steps.up.outputs.digest }}"
+          if [ "${base}" = "${{ steps.up.outputs.digest }}" ]; then
+            echo "changed=false" >> "${GITHUB_OUTPUT}"
+            echo "上游未变化，无需重建"
+          else
+            echo "changed=true" >> "${GITHUB_OUTPUT}"
+            echo "上游有更新，准备重建镜像"
+          fi
+
+      - name: 更新基线并提交
+        if: steps.cmp.outputs.changed == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p .github
+          printf '%s\n' "${{ steps.up.outputs.digest }}" > .github/easytier-baseline
+          short="$(printf '%s' "${{ steps.up.outputs.digest }}" | tr -cd 'a-f0-9' | cut -c1-12)"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if git diff --quiet -- .github/easytier-baseline; then
+            echo "基线内容无变化，跳过提交"
+            exit 0
+          fi
+          git add .github/easytier-baseline
+          git commit -m "chore(deps): 跟随 EasyTier 内核更新 ${short}"
+          git push
+
+      - name: 触发镜像构建
+        if: steps.cmp.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          # 说明：用 GITHUB_TOKEN 产生的 push 不会触发其他 workflow，
+          # 所以这里显式 dispatch 一次构建，确保新内核真的被打进镜像。
+          gh workflow run docker-build.yml --ref main
+          sleep 5
+          gh run list --workflow docker-build.yml --limit 1
+
+      - name: 汇总
+        if: always()
+        shell: bash
+        run: |
+          {
+            echo "### EasyTier 内核检查"
+            echo ""
+            echo "| 项 | 值 |"
+            echo "|----|----|"
+            echo "| 上游 digest | \`${{ steps.up.outputs.digest }}\` |"
+            echo "| 是否有更新 | ${{ steps.cmp.outputs.changed }} |"
+            echo "| 基线文件 | \`.github/easytier-baseline\` |"
+          } >> "${GITHUB_STEP_SUMMARY}"

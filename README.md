@@ -320,6 +320,27 @@ docker tag ghcr.io/cnmeeko/meeko-console:0.3.0 meeko-console:latest
 | `ALPINE_IMAGE` | `m.daocloud.io/docker.io/library/alpine:3.23` |
 | `NPS_VERSION` | `0.26.10`（NPS 服务端版本，默认即此值） |
 
+### EasyTier 内核自动跟随
+
+镜像里的 `easytier-core` 二进制取自上游 `easytier/easytier` 官方镜像。仓库内置 `.github/workflows/easytier-watch.yml`，每天北京时间 11:17 检查一次上游 `latest` 的镜像 digest：
+
+- **digest 变了**（上游真的换了内核）→ 更新基线文件 `.github/easytier-baseline` → 提交 → 主动触发 `docker-build.yml` 重建镜像，`0.3.15` / `0.3` / `latest` / `sha-…` 全部刷新到新内核
+- **digest 没变** → 什么都不做，不浪费 Actions 额度
+
+基线值会被 `docker-build.yml` 解析成 `FROM easytier/easytier@sha256:…` 钉进构建，保证同一版本镜像可复现；如果仓库 Variables 里配置了 `EASYTIER_IMAGE`（例如国内加速源），则以变量优先。
+
+想立刻手动同步一次：**Actions → 跟随 EasyTier 内核更新 → Run workflow**。
+
+服务器侧跟进（镜像重建之后）：
+
+```bash
+# 用 GHCR 镜像部署的机器
+docker compose pull && docker compose up -d
+
+# 本地构建的机器
+bash deploy.sh up
+```
+
 ---
 
 ## 🩺 常见部署错误

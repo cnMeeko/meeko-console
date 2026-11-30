@@ -2,6 +2,18 @@
 
 版本号以仓库根目录的 [`VERSION`](./VERSION) 为准，镜像标签由 CI 自动按该版本生成。
 
+## 0.3.15 — 2026-11-30
+
+### 新增
+
+- **EasyTier 内核自动跟随**：新增 `.github/workflows/easytier-watch.yml`，每天（北京时间 11:17）检查一次上游 `easytier/easytier:latest` 的镜像 digest。digest 变化说明上游真的换了内核，此时自动更新 `.github/easytier-baseline` 并主动触发 `docker-build.yml` 重建镜像；没变化则直接跳过，不占用 Actions 额度。
+- `docker-build.yml` 新增「解析 EasyTier 内核基线」步骤，把基线值解析成 `FROM easytier/easytier@sha256:…` 钉进构建，同一版本镜像可复现；仓库 Variables 里配置了 `EASYTIER_IMAGE` 时以变量优先（方便国内加速源）。
+
+### 修复
+
+- **七牛云 Kodo 备份全链路**：上传遇 `incorrect region` 时自动从响应里提取 `up-*.qiniup.com` 切换区域并重试；列表跨区域遍历；下载域名拒绝写入 `up-*` / `rsf-*` 等接口域名；恢复支持 http 下载域名与一次 3xx 跳转；证书失效给出明确提示。
+- **Caddy 与宿主机 nginx 争用 80 端口**：`Caddyfile` 全局块改用 `http_port 8980` + `auto_https disable_redirects`，勾选 HTTP→HTTPS 跳转不再 `bind: address already in use`。
+
 ## 0.3.13 — 2026-11-29
 
 ### 新增

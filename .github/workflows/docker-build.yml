@@ -63,6 +63,26 @@ jobs:
           } >> "${GITHUB_OUTPUT}"
           echo "版本 ${VERSION} -> ${REGISTRY:-ghcr.io}/${IMAGE}"
 
+      - name: 解析 EasyTier 内核基线
+        id: et
+        shell: bash
+        run: |
+          set -euo pipefail
+          # .github/easytier-baseline 由 easytier-watch.yml 维护：
+          #   sha256:xxx  -> 钉到具体 digest，构建可复现，上游一换镜像就自动重建
+          #   release:x.y -> Docker Hub 查不到 digest 时的回退，按 tag 拉 latest
+          # 仓库 Variables 里设置了 EASYTIER_IMAGE（如国内加速源）时优先用变量
+          img="easytier/easytier:latest"
+          if [ -s .github/easytier-baseline ]; then
+            v="$(tr -d ' \r\n\t' < .github/easytier-baseline)"
+            case "${v}" in
+              sha256:*) img="easytier/easytier@${v}" ;;
+              *)        img="easytier/easytier:latest" ;;
+            esac
+          fi
+          echo "image=${img}" >> "${GITHUB_OUTPUT}"
+          echo "EasyTier 基础镜像：${img}"
+
       - name: 设置 QEMU（多架构模拟）
         uses: docker/setup-qemu-action@v3
 
@@ -113,7 +133,7 @@ jobs:
             VERSION=${{ steps.vars.outputs.version }}
             EDITION=server
             NPS_VERSION=${{ vars.NPS_VERSION || '0.26.10' }}
-            EASYTIER_IMAGE=${{ vars.EASYTIER_IMAGE || 'easytier/easytier:latest' }}
+            EASYTIER_IMAGE=${{ vars.EASYTIER_IMAGE || steps.et.outputs.image }}
             CADDY_IMAGE=${{ vars.CADDY_IMAGE || 'caddy:2.8-alpine' }}
             NODE_IMAGE=${{ vars.NODE_IMAGE || 'node:20-alpine' }}
             ALPINE_IMAGE=${{ vars.ALPINE_IMAGE || 'alpine:3.23' }}
