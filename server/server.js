@@ -6,7 +6,7 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
-const { spawn } = require('child_process');
+const { spawn, spawnSync } = require('child_process');
 const ddns = require('./ddns');
 const backup = require('./backup');
 const nps = require('./nps');
@@ -704,6 +704,23 @@ let etManualStop = false;
 let etRestartTimer = null;
 const etPartial = { stdout: '', stderr: '' };
 
+// 缓存 easytier-core 的内核版本，避免每次刷新状态都 fork 进程
+let etVersionCache = null;
+
+function etVersion() {
+  if (etVersionCache !== null) return etVersionCache;
+  let raw = '';
+  ['--version', '-V'].some(function (flag) {
+    const r = spawnSync('easytier-core', [flag], { encoding: 'utf8', timeout: 3000 });
+    if (r && r.error) return false;
+    raw = String((r && (r.stdout || r.stderr)) || '').trim();
+    return !!raw;
+  });
+  const m = raw.match(/v?\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.\-]+)?/);
+  etVersionCache = m ? m[0] : '';
+  return etVersionCache;
+}
+
 function etLog(line) {
   const text = String(line).replace(/\s+$/, '');
   if (!text) return;
@@ -773,6 +790,7 @@ function etState() {
   const cfg = readEtConfig();
   return {
     config: cfg,
+    version: etVersion(),
     status: {
       running: !!etProc,
       pid: etProc ? etProc.pid : 0,

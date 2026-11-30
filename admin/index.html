@@ -43,6 +43,7 @@
   .et-grid { display:grid; grid-template-columns:1fr 1fr; gap:0 14px; }
   .et-actions { display:flex; gap:8px; margin:4px 0 12px; flex-wrap:wrap; }
   .et-status { font-size:13px; color:#475569; margin:0 0 12px; }
+  .et-ver { display:inline-block; margin-left:8px; padding:1px 8px; border-radius:999px; background:#eef4ff; color:var(--primary); font-size:12px; font-weight:600; vertical-align:middle; letter-spacing:.2px; cursor:default; }
   .et-status b { color:var(--ok); }
   .et-status b.off { color:var(--bad); }
   .et-logs { margin:0; background:#0f172a; color:#cbd5e1; border-radius:8px; padding:12px; height:240px; overflow:auto; font-size:12px; line-height:1.5; white-space:pre-wrap; word-break:break-all; }
@@ -202,7 +203,7 @@
       <div class="card">
         <div class="toolbar">
           <div>
-            <h1 style="font-size:18px">EasyTier 服务端</h1>
+            <h1 style="font-size:18px">EasyTier 服务端<span class="et-ver" id="etVersion" hidden></span></h1>
             <p class="desc" style="margin:0">作为服务端/共享节点运行，默认监听 11010（TCP/UDP）与 11011（WS/WG）。</p>
           </div>
           <button class="btn" id="btnEtRefresh" type="button">刷新状态</button>
@@ -610,6 +611,17 @@
   function renderEt(data, populate) {
     var st = (data && data.status) || {};
     var cfg = (data && data.config) || {};
+    var verEl = $('etVersion');
+    if (verEl) {
+      var ver = (data && data.version) || '';
+      if (ver) {
+        verEl.hidden = false;
+        verEl.textContent = ver;
+        verEl.title = '当前内核版本（easytier-core --version 输出）';
+      } else {
+        verEl.hidden = true;
+      }
+    }
     if (st.running) {
       $('etStatus').innerHTML = '状态：<b>运行中</b> · pid ' + st.pid + ' · 已运行 ' + fmtUptime(st.uptime);
     } else {
