@@ -341,6 +341,25 @@ docker compose pull && docker compose up -d
 bash deploy.sh up
 ```
 
+### 服务器自动跟随（可选）
+
+仓库根目录的 `auto-update.sh` 可以把「拉新镜像 + 重建容器」也交给服务器自己完成，配合上面的内核跟随，形成完整闭环：上游换内核 → CI 重建镜像 → 服务器次日自动更新容器。
+
+```bash
+# 放到面板目录，装到 cron（每天 12:17，比 CI 的 11:17 晚一小时）
+cd /opt/jt808-ssl
+chmod +x auto-update.sh
+echo '17 12 * * * root /opt/jt808-ssl/auto-update.sh >> /var/log/meeko-autoupdate.log 2>&1' > /etc/cron.d/meeko-autoupdate
+chmod 644 /etc/cron.d/meeko-autoupdate
+
+# 先手动跑一次验证
+/opt/jt808-ssl/auto-update.sh
+```
+
+脚本只会比较 `ghcr.io/cnmeeko/meeko-console:latest` 与当前运行容器的镜像 ID，一致就直接退出（不重建、不中断面板）；不一致才 `docker tag` + `docker compose up -d --no-build --force-recreate console`，并把重建后容器的 `easytier-core --version` 写进日志。容器名/服务名/目录不同时用 `MEEKO_CONTAINER`、`MEEKO_SERVICE`、`MEEKO_COMPOSE_DIR` 覆盖。
+
+面板「EasyTier 服务端」卡片标题右侧会显示当前跑着的内核版本（例如 `2.6.4-8428a89d`），可以和 `docker exec meeko-console easytier-core --version` 对照确认是否已更新到位。
+
 ---
 
 ## 🩺 常见部署错误
