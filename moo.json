@@ -6,7 +6,7 @@
     "distributor": "cnMeeko",
     "generated_by": "fnos-fpk workflow (gen-source-index.py)",
     "description": "Meeko 面板的飞牛原生安装包源（x86 / arm），由 GitHub Action 自动构建与更新。",
-    "updated_at": "2026-12-01T23:10:54+08:00"
+    "updated_at": "2026-12-01T23:20:09+08:00"
   },
   "apps": {
     "meeko-console-client": {
@@ -67,6 +67,25 @@
               "size_mb": 66.49
             }
           }
+        },
+        "0.3.23": {
+          "updated_at": "2026-12-01T23:20:09+08:00",
+          "changelog": "虚拟 IP 留空自动 DHCP：不填虚拟 IP 时自动带 --dhcp true，由服务端（EasyTier 内置 DHCP）分配虚拟 IP，适合多台设备批量入网；填了 IP 就走固定分配。勾了「不创建 TUN 设备」时不加 --dhcp（没用）。\n面板显示当前版本：顶部标题右侧新增版本徽标（如 v0.3.23，取自服务端 VERSION），与 EasyTier 卡片里的内核徽标（如 v2.6.4）分开显示，一眼能看出面板版本和当前跑的 easytier-core 版本。飞牛包里该版本号由 CI 在打包时写进 runner.sh，不会出现占位符。",
+          "os_min_version": "0.9.0",
+          "packages": {
+            "x86": {
+              "download_url": "https://github.com/cnMeeko/meeko-console/releases/download/v0.3.23/meeko-console-client_0.3.23_x86.fpk",
+              "sha256": "342586e7c87f26b1035511c78d65ea7251ff5961ce4518d1d950ff927f245971",
+              "size": 73776765,
+              "size_mb": 70.36
+            },
+            "arm": {
+              "download_url": "https://github.com/cnMeeko/meeko-console/releases/download/v0.3.23/meeko-console-client_0.3.23_arm.fpk",
+              "sha256": "98361d9bd928d1d45f3fab622492ffda60102a17b48bae8ddd5a10bdec234881",
+              "size": 69719891,
+              "size_mb": 66.49
+            }
+          }
         }
       },
       "display_name": "Meeko 面板",
@@ -88,11 +107,11 @@
       "preview_urls": [],
       "download_count": 0,
       "first_release_at": "2026-12-01T22:29:48+08:00",
-      "updated_at": "2026-12-01T23:10:54+08:00",
-      "version": "0.3.22",
-      "download_url": "https://github.com/cnMeeko/meeko-console/releases/download/v0.3.22/meeko-console-client_0.3.22_x86.fpk",
-      "sha256": "7fca112953ba74275d9bc441906e1d6846b9ffe6572e13a21afca59f1c7b4fe8",
-      "size": 73781035,
+      "updated_at": "2026-12-01T23:20:09+08:00",
+      "version": "0.3.23",
+      "download_url": "https://github.com/cnMeeko/meeko-console/releases/download/v0.3.23/meeko-console-client_0.3.23_x86.fpk",
+      "sha256": "342586e7c87f26b1035511c78d65ea7251ff5961ce4518d1d950ff927f245971",
+      "size": 73776765,
       "size_mb": 70.36,
       "service_port": "9443"
     }
