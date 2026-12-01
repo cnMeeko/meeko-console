@@ -1,0 +1,50 @@
+{
+  "schema_version": "2",
+  "source_info": {
+    "name": "Meeko 面板",
+    "author": "cnMeeko",
+    "homepage": "https://github.com/cnMeeko/meeko-console",
+    "description": "Meeko 面板（SSL 证书 / DDNS / EasyTier / NPS 客户端 / 备份还原）与飞牛原生客户端版安装包。"
+  },
+  "apps": {
+    "meeko-console-client": {
+      "display_name": "Meeko 面板",
+      "desc": "SSL 证书自动申请与续期、DDNS 动态解析、EasyTier 组网、NPS 客户端、本地与七牛云备份还原一体化控制台。飞牛原生应用（内置 node / caddy / easytier / npc，免 Docker）。",
+      "platform": [
+        "x86",
+        "arm"
+      ],
+      "categories": [
+        "系统工具"
+      ],
+      "icon_url": "https://raw.githubusercontent.com/cnMeeko/meeko-console/main/FN/ICON_256.PNG",
+      "readme_url": "https://raw.githubusercontent.com/cnMeeko/meeko-console/main/README.md",
+      "bug_report_url": "https://github.com/cnMeeko/meeko-console/issues",
+      "maintainer": "cnMeeko",
+      "distributor": "cnMeeko",
+      "run_as": "root",
+      "install_type": "",
+      "is_docker": false,
+      "service_port": "9443",
+      "releases": {
+        "0.3.20": {
+          "changelog": "飞牛客户端版改为原生应用：包内直接内置 node 运行时、Caddy、easytier-core、npc，由 cmd/main 在宿主机拉起进程，不再依赖飞牛的 Docker 容器能力。数据仍在 meeko-console-client 共享目录，升级自动接回。\n修正桌面图标名被拼接版本号的问题：CI 之前会把版本号写进 app/ui/config 的 title，现在应用显示名固定为「Meeko 面板」。\n新增 FnDepot / Moo 应用源：仓库根提供 fnpack.json（V2 规范）与 moo.json，CI 在发版后自动回写版本号、sha256 与包大小，可直接把仓库地址当源添加。\n新增 OpenWrt / iStoreOS 安装包（IPK）：OWRT/ 工程 + .github/workflows/openwrt-ipk.yml，x86 与 arm 各一份，用 Docker 容器（host 网络）跑同一镜像。\nREADME 补「加到 FnDepot / Moo」「OpenWrt 安装」「原生版运行与排障」三节。",
+          "updated_at": "2026-12-01T22:29:48+08:00",
+          "os_min_version": "0.9.0",
+          "packages": {
+            "x86": {
+              "download_url": "https://github.com/cnMeeko/meeko-console/releases/download/v0.3.20/meeko-console-client_0.3.20_x86.fpk",
+              "sha256": "3ec8004d1f43c2447f9ada219abaebae8d1c0c488f3088dc9326eabb11ba181f",
+              "size": 73775182
+            },
+            "arm": {
+              "download_url": "https://github.com/cnMeeko/meeko-console/releases/download/v0.3.20/meeko-console-client_0.3.20_arm.fpk",
+              "sha256": "23daaa3b8e5847cadfa1ea9957df718b3006baa07081e57e5089e645db30c34c",
+              "size": 69709733
+            }
+          }
+        }
+      }
+    }
+  }
+}
