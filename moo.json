@@ -6,7 +6,7 @@
     "distributor": "cnMeeko",
     "generated_by": "fnos-fpk workflow (gen-source-index.py)",
     "description": "Meeko 面板的飞牛原生安装包源（x86 / arm），由 GitHub Action 自动构建与更新。",
-    "updated_at": "2026-12-01T22:29:48+08:00"
+    "updated_at": "2026-12-01T22:40:09+08:00"
   },
   "apps": {
     "meeko-console-client": {
@@ -26,6 +26,25 @@
               "download_url": "https://github.com/cnMeeko/meeko-console/releases/download/v0.3.20/meeko-console-client_0.3.20_arm.fpk",
               "sha256": "23daaa3b8e5847cadfa1ea9957df718b3006baa07081e57e5089e645db30c34c",
               "size": 69709733,
+              "size_mb": 66.48
+            }
+          }
+        },
+        "0.3.21": {
+          "updated_at": "2026-12-01T22:40:09+08:00",
+          "changelog": "安装时报「缺少内置 node」装不上：飞牛不同版本给 $TRIM_APPDEST 的指向不一致（有的给应用根，有的给 target），旧脚本写死 $TRIM_APPDEST/bin/node 导致找不到。现在 cmd/main、install_init、install_callback、upgrade_*、uninstall_init 统一改成按候选路径逐个探测（$TRIM_APPDEST → $TRIM_APPDEST/target → 脚本所在目录的 ../target → /var/apps/<app>/target → /var/apps/<app>），取第一个真正存在 bin/node 的目录。\n安装阶段的检查不再直接失败：找不到 node 只写提示，安装继续；真跑不起来时把具体路径写进 shares/meeko-console-client/logs/meeko.log，一眼能看出是路径问题还是架构不符。\nrunner.sh 在应用内 bin/node 不可执行时回退到系统 node，并在启动日志里说明用了哪个。\n升级/卸载时先按进程名清理旧进程，避免路径变化后旧进程残留占着 9443。",
+          "os_min_version": "0.9.0",
+          "packages": {
+            "x86": {
+              "download_url": "https://github.com/cnMeeko/meeko-console/releases/download/v0.3.21/meeko-console-client_0.3.21_x86.fpk",
+              "sha256": "091991d0fcd34cb6a61a946dee34c07343e3d23dd7518be5e162039406b99860",
+              "size": 73774020,
+              "size_mb": 70.36
+            },
+            "arm": {
+              "download_url": "https://github.com/cnMeeko/meeko-console/releases/download/v0.3.21/meeko-console-client_0.3.21_arm.fpk",
+              "sha256": "2448cf948f286e1b3b31afc83486ed4dbe3bef0f6434d67db744ce5a0f46fd05",
+              "size": 69711758,
               "size_mb": 66.48
             }
           }
@@ -50,11 +69,11 @@
       "preview_urls": [],
       "download_count": 0,
       "first_release_at": "2026-12-01T22:29:48+08:00",
-      "updated_at": "2026-12-01T22:29:48+08:00",
-      "version": "0.3.20",
-      "download_url": "https://github.com/cnMeeko/meeko-console/releases/download/v0.3.20/meeko-console-client_0.3.20_x86.fpk",
-      "sha256": "3ec8004d1f43c2447f9ada219abaebae8d1c0c488f3088dc9326eabb11ba181f",
-      "size": 73775182,
+      "updated_at": "2026-12-01T22:40:09+08:00",
+      "version": "0.3.21",
+      "download_url": "https://github.com/cnMeeko/meeko-console/releases/download/v0.3.21/meeko-console-client_0.3.21_x86.fpk",
+      "sha256": "091991d0fcd34cb6a61a946dee34c07343e3d23dd7518be5e162039406b99860",
+      "size": 73774020,
       "size_mb": 70.36,
       "service_port": "9443"
     }
