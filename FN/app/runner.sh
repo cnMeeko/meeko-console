@@ -34,6 +34,8 @@ export DATA_DIR="$DATA_ROOT/console-data"
 export STATIC_DIR="$APP_ROOT/admin"
 export DDNS_INTERVAL="${DDNS_INTERVAL:-300}"
 export MEEKO_EDITION=client
+# 版本号由 CI 在打包时替换占位符，面板顶部据此显示当前版本
+export VERSION="${VERSION:-__MEEKO_VERSION__}"
 export BACKUP_PREFIX="${BACKUP_PREFIX:-ssl-console-client-backup/}"
 export NPC_BIN="$APP_ROOT/bin/npc"
 

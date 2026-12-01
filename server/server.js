@@ -888,7 +888,12 @@ function etArgs(cfg) {
     '--network-secret', cfg.networkSecret,
     '--private-mode', cfg.privateMode ? 'true' : 'false'
   ];
-  if (cfg.ipv4) args.push('--ipv4', cfg.ipv4);
+  if (cfg.ipv4) {
+    args.push('--ipv4', cfg.ipv4);
+  } else if (!cfg.noTun) {
+    // 不填虚拟 IP 时由服务端 DHCP 自动分配（需要 TUN，no-tun 情况下跳过）
+    args.push('--dhcp', 'true');
+  }
 
   const listeners = String(cfg.listeners || '').split(/[,\s]+/).filter(Boolean);
   if (cfg.noListener) {

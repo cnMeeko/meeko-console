@@ -122,6 +122,10 @@ jobs:
           ARCH="${{ matrix.arch }}"
           sed -i "s/^version *=.*/version               = ${VERSION}/" build-fpk/manifest
           sed -i "s/^platform *=.*/platform              = ${ARCH}/" build-fpk/manifest
+          # 把面板自身的版本号写进 runner.sh，面板顶部会显示；同时不能出现版本号占位符残留
+          sed -i "s/__MEEKO_VERSION__/${VERSION}/g" build-fpk/app/runner.sh
+          grep -q "__MEEKO_VERSION__" build-fpk/app/runner.sh && exit 1 || true
+          grep -q "export VERSION=" build-fpk/app/runner.sh
           echo "--- manifest ---"
           cat build-fpk/manifest
 

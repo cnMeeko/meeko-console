@@ -1,5 +1,5 @@
 appname               = meeko-console-client
-version               = 0.3.22
+version               = 0.3.23
 display_name          = Meeko 面板
 desc                  = SSL 证书 + DDNS + EasyTier 组网 + NPS 客户端 + 备份还原一体化控制台（飞牛原生应用，免 Docker）
 platform              = x86
@@ -12,4 +12,4 @@ os_min_version        = 0.9.0
 desktop_uidir         = ui
 desktop_applaunchname = meeko-console-client.Application
 ctl_stop              = true
-changelog             = EasyTier 支持多个初始节点与高级设置（功能开关、端口转发、进阶参数）
+changelog             = 虚拟 IP 留空自动走服务端 DHCP；面板显示当前版本与内核版本

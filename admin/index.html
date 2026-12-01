@@ -127,6 +127,7 @@
   .account-line { font-size:13px; color:var(--muted); }
   .account-line b { color:#1e2a3d; }
   .edition { display:inline-block; margin-left:8px; padding:1px 8px; border-radius:999px; background:#eef4ff; color:var(--primary); font-size:12px; vertical-align:middle; }
+  #versionBadge { background:#f1f5f9; color:#475569; font-variant-numeric:tabular-nums; }
   .nt-wrap { overflow-x:auto; }
   .nt { width:100%; border-collapse:collapse; font-size:13px; }
   .nt th, .nt td { padding:8px 8px; border-bottom:1px solid var(--line); text-align:left; white-space:nowrap; }
@@ -173,7 +174,7 @@
   <div id="mainView" hidden>
     <div class="toolbar">
       <div>
-        <h1>Meeko面板管理<span class="edition" id="editionBadge" hidden>服务端版</span></h1>
+        <h1>Meeko面板管理<span class="edition" id="editionBadge" hidden>服务端版</span><span class="edition" id="versionBadge" hidden title="当前面板版本"></span></h1>
         <p class="desc" id="pageHint" style="margin:0">让域名自动指向服务器当前公网地址：保存后立即更新一次，之后按设定的间隔自动检查。</p>
       </div>
       <div class="account-line">
@@ -249,7 +250,7 @@
           <div class="field"><label>主机名</label><input id="etHostname" placeholder="如 服务器 A" autocomplete="off"></div>
           <div class="field"><label>网络名称</label><input id="etNetwork" placeholder="如 mynet" autocomplete="off"></div>
           <div class="field"><label>网络密码</label><input id="etSecret" type="password" placeholder="网络密钥" autocomplete="new-password"></div>
-          <div class="field"><label>虚拟 IP（可选）</label><input id="etIpv4" placeholder="如 10.0.0.1，留空仅转发" autocomplete="off"></div>
+          <div class="field"><label>虚拟 IP（留空自动 DHCP）</label><input id="etIpv4" placeholder="留空则由服务端 DHCP 自动分配，如 10.0.0.1/24" autocomplete="off"></div>
           <div class="field"><label>监听地址</label><input id="etListeners" value="11010" autocomplete="off"></div>
         </div>
 
@@ -1968,20 +1969,24 @@
     }).catch(function (e) { qiniuListMsg(e.message, true); });
   }
 
-  function showMain(username, edition) {
+  function showMain(username, edition, version) {
     currentUser = username || 'admin';
     $('currentUser').textContent = currentUser;
     isClient = edition === 'client';
     $('editionBadge').hidden = false;
     $('editionBadge').textContent = isClient ? '客户端版' : '服务端版';
+    if (version) {
+      $('versionBadge').hidden = false;
+      $('versionBadge').textContent = 'v' + String(version).replace(/^v/i, '');
+    }
     $('tabNps').textContent = isClient ? 'NPS 客户端' : 'NPS 内网穿透';
     $('etTitleText').textContent = isClient ? 'EasyTier 客户端' : 'EasyTier 服务端';
     $('etDesc').textContent = isClient
-      ? '作为节点加入现有网络：填网络名称与密码，可选虚拟 IP 和对端节点，默认监听 11010。'
-      : '作为服务端/共享节点运行，默认监听 11010（TCP/UDP）与 11011（WS/WG）。';
+      ? '作为节点加入现有网络：填网络名称与密码，虚拟 IP 留空则由服务端 DHCP 自动分配。'
+      : '作为服务端/共享节点运行，默认监听 11010（TCP/UDP），可为客户端 DHCP 分配虚拟 IP。';
     PAGE_HINTS.et = isClient
-      ? 'EasyTier 客户端：填好网络名称、密码，可指定虚拟 IP 和要连的对端，保存即加入组网。'
-      : '内置 EasyTier 服务端，控制台内即可配置主机名、网络名、密码、虚拟 IP 与监听端口。';
+      ? 'EasyTier 节点：填网络名与密码，「初始节点」可添加多个服务端地址；虚拟 IP 留空会由服务端 DHCP 自动分配，高级设置里可开关 P2P、TUN、加密、QUIC/KCP 代理并配置端口转发。'
+      : 'EasyTier 服务端：配置网络名、密码、虚拟 IP 与监听端口；开启 DHCP 后客户端会自动拿到虚拟 IP。';
     $('loginView').hidden = true;
     $('mainView').hidden = false;
     switchTab('ddns');
@@ -2008,7 +2013,7 @@
     }).then(function (res) {
       if (!res.ok) throw new Error((res.data && res.data.message) || '登录失败');
       setToken(res.data.token);
-      showMain(res.data.username || username, res.data.edition);
+      showMain(res.data.username || username, res.data.edition, res.data.version);
     }).catch(function (e) {
       $('loginMsg').textContent = e.message;
     }).then(function () { $('btnLogin').disabled = false; });
@@ -2318,7 +2323,7 @@
   if (token()) {
     request('/auth').then(function (res) {
       if (!res.ok) throw new Error('unauthorized');
-      showMain(res.data.username, res.data.edition);
+      showMain(res.data.username, res.data.edition, res.data.version);
     }).catch(function () { showLogin(); });
   } else {
     showLogin();
