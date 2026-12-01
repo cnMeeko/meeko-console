@@ -94,6 +94,23 @@
               "size": 69719891
             }
           }
+        },
+        "0.3.24": {
+          "changelog": "显示全部已连接节点：EasyTier 卡片新增「已连接节点」区域，列出本机与所有对端的主机名、虚拟 IP、网段、延迟、丢包、隧道协议、上下行流量、对端内核版本，并用彩色标签区分 P2P / 中继 / 本机。每 8 秒自动刷新，也可手动点「刷新」。\n面板显示内核版本：EasyTier 卡片标题旁显示当前 easytier-core 版本（如 2.6.4-8428a89d），顶部仍是面板自身版本徽标，两者分开，一眼能看出面板和内核各是什么版本。\n新增接口 GET /api/ssl-console/easytier/peers，通过自带的 easytier-cli 读取节点列表；读不到时只提示原因，不影响组网本身。\n基础设置精简到 4 项：只保留「网络名称、网络密码、虚拟 IPv4 地址（留空 = DHCP）、初始节点（可加多个）」，主机名与监听地址移入「进阶参数」，界面不再一上来就一堆选项。\n新增 ET_CORE_BIN / ET_CLI_BIN / ET_RPC_PORTAL 环境变量，飞牛包直接指到 $APP_ROOT/bin/ 下的自二进制；RPC 固定 127.0.0.1:15888，不对外暴露。\n镜像与飞牛包都补入 easytier-cli（不再只有 easytier-core），并加入架构校验。",
+          "updated_at": "2026-12-01T23:43:32+08:00",
+          "os_min_version": "0.9.0",
+          "packages": {
+            "x86": {
+              "download_url": "https://github.com/cnMeeko/meeko-console/releases/download/v0.3.24/meeko-console-client_0.3.24_x86.fpk",
+              "sha256": "e32a15610a31b38496e6575dd46f275bba49dfd71b3a188a6434bef5bfce6984",
+              "size": 76871563
+            },
+            "arm": {
+              "download_url": "https://github.com/cnMeeko/meeko-console/releases/download/v0.3.24/meeko-console-client_0.3.24_arm.fpk",
+              "sha256": "6a40ede11532c3f7a9944f3c61e87912eef96f8ba3d759de6f3a705d4dc882e9",
+              "size": 72136216
+            }
+          }
         }
       }
     }
