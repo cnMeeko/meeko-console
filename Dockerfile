@@ -18,7 +18,7 @@ ARG NPS_VERSION=0.26.10
 ARG TARGETARCH=amd64
 
 # 版本号由 CI 读取 VERSION 文件传入，本地构建时用默认值
-ARG VERSION=0.3.23
+ARG VERSION=0.3.24
 # 镜像角色标识：本镜像内置 Caddy / EasyTier / NPS 服务端，属于装在服务器上的服务端版
 ARG EDITION=server
 LABEL org.opencontainers.image.title="meeko-console" \
@@ -50,6 +50,8 @@ RUN apk add --no-cache libstdc++ libgcc ca-certificates tzdata curl tar \
 COPY --from=node /usr/local/bin/node /usr/local/bin/node
 COPY --from=caddy /usr/bin/caddy /usr/local/bin/caddy
 COPY --from=easytier /usr/local/bin/easytier-core /usr/local/bin/easytier-core
+# 面板用 easytier-cli 读取已连接节点列表；镜像里没有该二进制时也不影响其它功能
+COPY --from=easytier /usr/local/bin/easytier-cli /usr/local/bin/easytier-cli
 
 WORKDIR /app
 COPY server/ /app/server/
@@ -60,7 +62,7 @@ COPY Caddyfile /etc/caddy/Caddyfile
 COPY domains.caddy /etc/caddy/domains.caddy
 COPY entrypoint.sh /app/entrypoint.sh
 RUN sed -i 's/\r$//' /app/entrypoint.sh \
-    && chmod +x /app/entrypoint.sh /usr/local/bin/caddy /usr/local/bin/easytier-core \
+    && chmod +x /app/entrypoint.sh /usr/local/bin/caddy /usr/local/bin/easytier-core /usr/local/bin/easytier-cli \
     && node --version \
     && caddy version \
     && (easytier-core --version || true) \

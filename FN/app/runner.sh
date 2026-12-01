@@ -38,6 +38,9 @@ export MEEKO_EDITION=client
 export VERSION="${VERSION:-__MEEKO_VERSION__}"
 export BACKUP_PREFIX="${BACKUP_PREFIX:-ssl-console-client-backup/}"
 export NPC_BIN="$APP_ROOT/bin/npc"
+export ET_CORE_BIN="$APP_ROOT/bin/easytier-core"
+export ET_CLI_BIN="$APP_ROOT/bin/easytier-cli"
+export ET_RPC_PORTAL=127.0.0.1:15888
 
 CADDY_LOG="$DATA_ROOT/logs/caddy.log"
 

@@ -93,6 +93,9 @@ jobs:
           rm -rf /tmp/et && mkdir -p /tmp/et
           unzip -o -q /tmp/et.zip -d /tmp/et
           find /tmp/et -type f -name 'easytier-core' -exec cp {} "$BIN/easytier-core" \;
+          # 面板用 easytier-cli 读取「已连接节点」列表
+          find /tmp/et -type f -name 'easytier-cli' -exec cp {} "$BIN/easytier-cli" \;
+          test -x "$BIN/easytier-cli"
           echo "easytier <- $ET_URL"
           echo "::endgroup::"
 
@@ -109,7 +112,7 @@ jobs:
       - name: 校验二进制架构
         run: |
           set -euo pipefail
-          for f in build-fpk/app/bin/node build-fpk/app/bin/caddy build-fpk/app/bin/easytier-core build-fpk/app/bin/npc; do
+          for f in build-fpk/app/bin/node build-fpk/app/bin/caddy build-fpk/app/bin/easytier-core build-fpk/app/bin/easytier-cli build-fpk/app/bin/npc; do
             desc=$(file -b "$f")
             echo "$f -> $desc"
             echo "$desc" | grep -q "${{ matrix.expect_file }}"

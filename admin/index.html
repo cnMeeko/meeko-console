@@ -83,6 +83,22 @@
   .adv-toggles small { display:block; color:#94a3b8; font-size:11.5px; font-weight:400; margin-top:2px; line-height:1.4; }
   .adv textarea { width:100%; min-height:78px; resize:vertical; font-family:inherit; font-size:13px; padding:9px 10px; border:1px solid var(--line); border-radius:8px; }
   .adv .hint { font-size:12px; color:#94a3b8; margin-top:4px; }
+  .peers-box { margin:2px 0 14px; }
+  .peers-head { display:flex; align-items:center; gap:8px; margin:0 0 8px; font-size:13px; color:#334155; }
+  .peers-head b { font-size:14px; }
+  .peers-head .meta { color:#94a3b8; font-size:12px; }
+  .peer-card { border:1px solid var(--line); border-radius:9px; background:#fff; padding:9px 12px; margin-bottom:8px; }
+  .peer-self { background:#f8fbff; border-color:#dbeafe; }
+  .peer-rowt { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+  .peer-host { font-weight:600; color:#0f172a; font-size:13.5px; word-break:break-all; }
+  .peer-tag { padding:1px 7px; border-radius:999px; font-size:11.5px; background:#f1f5f9; color:#475569; }
+  .peer-tag.p2p { background:#ecfdf5; color:#047857; }
+  .peer-tag.relay { background:#fff7ed; color:#c2410c; }
+  .peer-tag.self { background:#eff6ff; color:#1d4ed8; }
+  .peer-sub { margin-top:4px; font-size:12.5px; color:#64748b; word-break:break-all; }
+  .peer-sub b { color:#334155; font-weight:600; white-space:nowrap; }
+  /* 版本号、协议名不允许在中间断行 */
+  .peer-ver { white-space:nowrap; }
   @media (max-width:640px) { .et-grid { grid-template-columns:1fr; } .adv-toggles { grid-template-columns:1fr; } .adv > summary::after { content:""; } .peer-row select { flex:0 0 84px; width:84px; } }
   .toolbar { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:14px; flex-wrap:wrap; }
   .btn { border:0; border-radius:8px; padding:9px 16px; font-size:14px; cursor:pointer; background:#eef4ff; color:var(--primary); }
@@ -246,12 +262,21 @@
           <button class="btn" id="btnEtRefresh" type="button">刷新状态</button>
         </div>
         <div class="et-status" id="etStatus">正在读取…</div>
+
+        <div class="peers-box">
+          <div class="peers-head">
+            <b>已连接节点</b>
+            <span class="meta" id="etPeerMeta"></span>
+            <button class="btn small" id="btnEtPeerRefresh" type="button" style="margin-left:auto">刷新</button>
+          </div>
+          <div id="etPeerList"><div class="empty">加载中…</div></div>
+          <p class="msg" id="etPeerMsg"></p>
+        </div>
+
         <div class="et-grid">
-          <div class="field"><label>主机名</label><input id="etHostname" placeholder="如 服务器 A" autocomplete="off"></div>
           <div class="field"><label>网络名称</label><input id="etNetwork" placeholder="如 mynet" autocomplete="off"></div>
           <div class="field"><label>网络密码</label><input id="etSecret" type="password" placeholder="网络密钥" autocomplete="new-password"></div>
-          <div class="field"><label>虚拟 IP（留空自动 DHCP）</label><input id="etIpv4" placeholder="留空则由服务端 DHCP 自动分配，如 10.0.0.1/24" autocomplete="off"></div>
-          <div class="field"><label>监听地址</label><input id="etListeners" value="11010" autocomplete="off"></div>
+          <div class="field" style="grid-column:1 / -1"><label>虚拟 IPv4 地址（留空＝DHCP 自动分配）</label><input id="etIpv4" placeholder="留空则由服务端 DHCP 自动分配；要固定就填，如 10.144.144.3/24" autocomplete="off"></div>
         </div>
 
         <div class="field">
@@ -297,6 +322,8 @@
 
             <p class="adv-sub">进阶参数</p>
             <div class="et-grid">
+              <div class="field"><label>主机名（默认取设备名）</label><input id="etHostname" placeholder="如 nas-meeko" autocomplete="off"></div>
+              <div class="field"><label>监听地址（客户端一般可不填）</label><input id="etListeners" placeholder="默认 11010，如 11010,wg:11011" autocomplete="off"></div>
               <div class="field"><label>子网代理（导出本机网段）</label><input id="etProxyNetworks" placeholder="如 192.168.1.0/24" autocomplete="off"></div>
               <div class="field"><label>出口节点（虚拟 IP）</label><input id="etExitNodes" placeholder="如 10.0.0.1，多个用逗号" autocomplete="off"></div>
               <div class="field"><label>SOCKS5 端口（可选）</label><input id="etSocks5" placeholder="如 1080，留空不启用" autocomplete="off"></div>
@@ -804,10 +831,84 @@
     box.scrollTop = box.scrollHeight;
   }
 
+  var etPeersAt = 0;
+
+  function peerTagClass(p) {
+    if (p.self) return 'self';
+    if (p.kind === 'P2P') return 'p2p';
+    if (p.kind === '中继') return 'relay';
+    return '';
+  }
+
+  function fmtBytes(v) {
+    var n = Number(v);
+    if (!isFinite(n) || n <= 0) return '0';
+    var u = ['B', 'KB', 'MB', 'GB', 'TB'];
+    var i = 0;
+    while (n >= 1024 && i < u.length - 1) { n = n / 1024; i++; }
+    return (n >= 100 || i === 0 ? Math.round(n) : n.toFixed(1)) + u[i];
+  }
+
+  function renderEtPeersList(data) {
+    var box = $('etPeerList');
+    var meta = $('etPeerMeta');
+    var msg = $('etPeerMsg');
+    msg.textContent = (data && data.message) || '';
+
+    var self = data && data.self;
+    var peers = (data && data.peers) || [];
+    var count = peers.length + (self ? 1 : 0);
+    meta.textContent = data && data.available === false ? '（读取不可用）' : ('共 ' + count + ' 个（含本机）');
+
+    if (!self && !peers.length) {
+      box.innerHTML = '<div class="empty">暂无已连接节点</div>';
+      return;
+    }
+
+    var html = '';
+    if (self) {
+      var selfIp = (data.node && data.node.ipv4) || self.ipv4 || '';
+      html += '<div class="peer-card peer-self">'
+        + '<div class="peer-rowt"><span class="peer-host">' + esc(self.hostname) + '</span>'
+        + '<span class="peer-tag self">本机</span></div>'
+        + '<div class="peer-sub">' + (selfIp ? ('虚拟 IP <b>' + esc(selfIp) + '</b>') : '虚拟 IP <b>未分配</b>')
+        + (data.node && data.node.version ? (' · 内核 ' + esc(data.node.version)) : '')
+        + '</div></div>';
+    }
+    peers.forEach(function (p) {
+      var bits = [];
+      if (p.ipv4) bits.push('虚拟 IP <b>' + esc(p.ipv4) + '</b>');
+      if (p.cidr) bits.push('网段 ' + esc(p.cidr));
+      if (p.latency && p.latency !== '-') bits.push('延迟 ' + esc(p.latency) + 'ms');
+      if (p.loss && p.loss !== '-') bits.push('丢包 ' + esc(p.loss));
+      if (p.tunnel && p.tunnel !== '-') bits.push('协议 ' + esc(String(p.tunnel).toUpperCase()));
+      if ((p.rx && p.rx !== '-') || (p.tx && p.tx !== '-')) bits.push('流量 ↓' + fmtBytes(p.rx) + ' ↑' + fmtBytes(p.tx));
+      if (p.version) bits.push('<span class="meta peer-ver">' + esc(p.version) + '</span>');
+      if (!bits.length) bits.push('<span class="meta">已连接，无详细信息</span>');
+      html += '<div class="peer-card">'
+        + '<div class="peer-rowt"><span class="peer-host">' + esc(p.hostname) + '</span>'
+        + '<span class="peer-tag ' + peerTagClass(p) + '">' + esc(p.kind) + '</span></div>'
+        + '<div class="peer-sub">' + bits.join(' · ') + '</div></div>';
+    });
+    box.innerHTML = html;
+  }
+
+  function loadEtPeers() {
+    etPeersAt = Date.now();
+    request('/easytier/peers').then(function (res) {
+      if (!res.ok) throw new Error((res.data && res.data.message) || '读取失败');
+      renderEtPeersList(res.data);
+    }).catch(function (e) {
+      $('etPeerMsg').textContent = e.message;
+      $('etPeerList').innerHTML = '<div class="empty">读取失败</div>';
+    });
+  }
+
   function loadEt(populate) {
     request('/easytier').then(function (res) {
       if (!res.ok) throw new Error((res.data && res.data.message) || '读取失败');
       renderEt(res.data, !!populate);
+      if (Date.now() - etPeersAt > 8000) loadEtPeers();
     }).catch(function (e) { $('etMsg').textContent = e.message; });
   }
 
@@ -2288,6 +2389,7 @@
     }
   };
   $('btnEtRefresh').onclick = function () { loadEt(false); };
+  $('btnEtPeerRefresh').onclick = function () { loadEtPeers(); };
   $('btnEtAddPeer').onclick = function () { addEtPeerRow(''); };
   $('etPfEnable').onchange = function () { $('etPfBox').hidden = !this.checked; };
   $('etToggles').addEventListener('change', function (e) {

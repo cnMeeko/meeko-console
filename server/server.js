@@ -379,6 +379,10 @@ async function handle(req, res, route, url) {
     return send(res, 200, etState());
   }
 
+  if (route === '/easytier/peers' && req.method === 'GET') {
+    return send(res, 200, etPeers());
+  }
+
   if (route === '/easytier' && req.method === 'PUT') {
     const body = await readBody(req);
     const cfg = normalizeEt(body);
@@ -729,6 +733,8 @@ function serveStatic(req, res, url) {
 
 const ET_DIR = path.join(DATA_DIR, 'easytier');
 const ET_CONFIG_FILE = path.join(ET_DIR, 'config.json');
+// 允许通过环境变量指向自带二进制（飞牛包是 $APP_ROOT/bin/easytier-core）
+const ET_BIN = process.env.ET_CORE_BIN || 'easytier-core';
 const ET_DEFAULTS = {
   enabled: false,
   hostname: '',
@@ -774,7 +780,7 @@ function etVersion() {
   if (etVersionCache !== null) return etVersionCache;
   let raw = '';
   ['--version', '-V'].some(function (flag) {
-    const r = spawnSync('easytier-core', [flag], { encoding: 'utf8', timeout: 3000 });
+    const r = spawnSync(ET_BIN, [flag], { encoding: 'utf8', timeout: 3000 });
     if (r && r.error) return false;
     raw = String((r && (r.stdout || r.stderr)) || '').trim();
     return !!raw;
@@ -833,7 +839,7 @@ function normalizeEt(body) {
     networkName: String(body.networkName || '').trim().slice(0, 64),
     networkSecret: String(body.networkSecret || '').trim().slice(0, 128),
     ipv4: String(body.ipv4 || '').trim(),
-    listeners: etList(body.listeners === undefined ? '11010' : body.listeners).join(','),
+    listeners: (etList(body.listeners).join(',') || '11010'),
     // 初始节点：支持数组或字符串，逐条保留
     peers: etList(body.peers).slice(0, 32),
     proxyNetworks: String(body.proxyNetworks || '').trim(),
@@ -886,7 +892,9 @@ function etArgs(cfg) {
     '--hostname', cfg.hostname || 'meeko-console',
     '--network-name', cfg.networkName,
     '--network-secret', cfg.networkSecret,
-    '--private-mode', cfg.privateMode ? 'true' : 'false'
+    '--private-mode', cfg.privateMode ? 'true' : 'false',
+    // 固定 rpc 门户，面板用 easytier-cli 连它读已连接节点
+    '--rpc-portal', ET_RPC_PORTAL
   ];
   if (cfg.ipv4) {
     args.push('--ipv4', cfg.ipv4);
@@ -968,9 +976,94 @@ function etState() {
   };
 }
 
+/* ---------------------- 已连接节点（easytier-cli） ---------------------- */
+
+const ET_CLI_BIN = process.env.ET_CLI_BIN || 'easytier-cli';
+const ET_RPC_PORTAL = process.env.ET_RPC_PORTAL || '127.0.0.1:15888';
+
+function etCli(args, timeout) {
+  const r = spawnSync(ET_CLI_BIN, args, { encoding: 'utf8', timeout: timeout || 5000 });
+  if (r && r.error) return { ok: false, error: String(r.error.message || r.error) };
+  const out = String(r.stdout || '').trim();
+  const errText = String(r.stderr || '').trim();
+  if (!out) return { ok: false, error: errText || 'easytier-cli 无输出' };
+  return { ok: true, raw: out };
+}
+
+function etPeers() {
+  if (!etProc) return { available: true, peers: [], self: null, message: '节点未运行' };
+
+  const cli = etCli(['-p', ET_RPC_PORTAL, '-o', 'json', 'peer'], 5000);
+  if (!cli.ok) {
+    return {
+      available: false,
+      peers: [],
+      self: null,
+      message: '读取失败：' + cli.error + '（需要镜像/安装包里带 easytier-cli，且 rpc-portal 为 ' + ET_RPC_PORTAL + '）'
+    };
+  }
+
+  let rows = [];
+  try {
+    rows = JSON.parse(cli.raw);
+    if (!Array.isArray(rows)) rows = [];
+  } catch (e) {
+    return { available: false, peers: [], self: null, message: 'easytier-cli 输出解析失败' };
+  }
+
+  const mapped = rows.map(function (r) {
+    const self = String(r.cost || '').toLowerCase() === 'local';
+    return {
+      id: String(r.id || ''),
+      hostname: String(r.hostname || '(未命名)'),
+      ipv4: String(r.ipv4 || ''),
+      cidr: String(r.cidr || ''),
+      cost: String(r.cost || ''),
+      // cost: Local / p2p / relay，统一成中文标识
+      kind: self ? '本机' : (/^p2p/i.test(r.cost || '') ? 'P2P' : (/relay/i.test(r.cost || '') ? '中继' : (r.cost || '未知'))),
+      self: self,
+      latency: String(r.lat_ms == null ? '' : r.lat_ms),
+      loss: String(r.loss_rate == null ? '' : r.loss_rate),
+      rx: String(r.rx_bytes == null ? '' : r.rx_bytes),
+      tx: String(r.tx_bytes == null ? '' : r.tx_bytes),
+      tunnel: String(r.tunnel_proto == null ? '' : r.tunnel_proto),
+      natType: String(r.nat_type || ''),
+      version: String(r.version || '')
+    };
+  });
+
+  const selfRow = mapped.filter(function (p) { return p.self; })[0] || null;
+
+  // DHCP 模式下自机拿到的虚拟 IP 在 node 信息里
+  let nodeInfo = null;
+  const node = etCli(['-p', ET_RPC_PORTAL, '-o', 'json', 'node'], 5000);
+  if (node.ok) {
+    try {
+      const n = JSON.parse(node.raw);
+      nodeInfo = {
+        hostname: String(n.hostname || ''),
+        ipv4: String(n.ipv4_addr || ''),
+        version: String(n.version || ''),
+        listeners: Array.isArray(n.listeners) ? n.listeners : []
+      };
+    } catch (e) { nodeInfo = null; }
+  }
+
+  const others = mapped.filter(function (p) { return !p.self; });
+
+  return {
+    available: true,
+    peers: others,
+    self: selfRow,
+    node: nodeInfo,
+    total: others.length,
+    message: ''
+  };
+}
+
 function spawnEt(cfg) {
   return new Promise(function (resolve, reject) {
-    const proc = spawn('easytier-core', etArgs(cfg), { stdio: ['ignore', 'pipe', 'pipe'] });
+    const proc = spawn(ET_BIN, etArgs(cfg), { stdio: ['ignore', 'pipe', 'pipe'] });
     etProc = proc;
 
     ['stdout', 'stderr'].forEach(function (name) {
