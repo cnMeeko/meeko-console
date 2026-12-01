@@ -1,16 +1,18 @@
 #!/bin/sh
 # 升级前停掉旧进程，避免升级过程中端口被旧版本占着
 APPNAME=meeko-console-client
-ROOT="${TRIM_APPDEST:-/var/apps/$APPNAME/target}"
+SELF_DIR=$(cd "$(dirname "$0")" 2>/dev/null && pwd)
+ROOT="${TRIM_APPDEST:-$SELF_DIR/..}"
 
-for p in "$ROOT/cmd/main" "/var/apps/$APPNAME/target/cmd/main" "/var/apps/$APPNAME/cmd/main"; do
+# 兜底：按进程命令行清理（路径里带应用名，不会误伤其他程序）
+pkill -f "$APPNAME/server/server.js" >/dev/null 2>&1 || true
+pkill -f "$APPNAME/bin/caddy run" >/dev/null 2>&1 || true
+
+for p in "$ROOT/cmd/main" "$SELF_DIR/../target/cmd/main" "$SELF_DIR/main" "/var/apps/$APPNAME/target/cmd/main" "/var/apps/$APPNAME/cmd/main"; do
     if [ -f "$p" ]; then
         /bin/sh "$p" stop >/dev/null 2>&1
         exit 0
     fi
 done
 
-# 兜底：按进程命令行清理（路径里带应用名，不会误伤其他程序）
-pkill -f "$ROOT/server/server.js" >/dev/null 2>&1 || true
-pkill -f "$ROOT/bin/caddy run" >/dev/null 2>&1 || true
 exit 0

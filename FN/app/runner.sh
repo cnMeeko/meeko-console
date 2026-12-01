@@ -39,6 +39,17 @@ export NPC_BIN="$APP_ROOT/bin/npc"
 
 CADDY_LOG="$DATA_ROOT/logs/caddy.log"
 
+# node 定位：优先应用内置，其次系统自带的 node（部分情况下内置二进制不可执行）
+if [ -x "$APP_ROOT/bin/node" ]; then
+  NODE="$APP_ROOT/bin/node"
+else
+  NODE=$(command -v node 2>/dev/null)
+fi
+if [ -z "$NODE" ]; then
+  echo "[runner] 找不到可执行的 node：$APP_ROOT/bin/node 不存在或不可执行" >>"$CADDY_LOG"
+  exit 1
+fi
+
 "$CADDY_BIN" run --config "$CADDYFILE" --adapter caddyfile >>"$CADDY_LOG" 2>&1 &
 echo $! > "$DATA_ROOT/run/caddy.pid"
 
@@ -53,4 +64,4 @@ while [ $i -lt 10 ]; do
   sleep 1
 done
 
-exec "$APP_ROOT/bin/node" "$APP_ROOT/server/server.js"
+exec "$NODE" "$APP_ROOT/server/server.js"

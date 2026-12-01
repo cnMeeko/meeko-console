@@ -2,7 +2,18 @@
 # 安装后准备数据目录（面板数据、Caddy 数据、Caddyfile 模板、日志）
 
 APPNAME=meeko-console-client
-ROOT="${TRIM_APPDEST:-/var/apps/$APPNAME/target}"
+SELF_DIR=$(cd "$(dirname "$0")" 2>/dev/null && pwd)
+try_root() {
+    for c in "${TRIM_APPDEST:-}" "$SELF_DIR/../target" "$SELF_DIR/.." "/var/apps/$APPNAME/target" "/var/apps/$APPNAME"; do
+        [ -n "$c" ] || continue
+        if [ -x "$c/bin/node" ] && [ -f "$c/runner.sh" ]; then
+            echo "$c"
+            return 0
+        fi
+    done
+    return 1
+}
+ROOT=$(try_root); [ -n "$ROOT" ] || ROOT="${TRIM_APPDEST:-$SELF_DIR/..}"
 SHARE="/var/apps/${TRIM_APPNAME:-$APPNAME}/shares/${TRIM_APPNAME:-$APPNAME}"
 
 mkdir -p "$SHARE/console-data" "$SHARE/caddy" "$SHARE/caddy-config" "$SHARE/run" "$SHARE/logs"
@@ -15,7 +26,7 @@ chmod 700 "$SHARE/caddy" 2>/dev/null || true
 
 # 面板端口预检：9443 被占用时给出提示，不影响安装
 if command -v ss >/dev/null 2>&1 && ss -lnt 2>/dev/null | grep -q ':9443 '; then
-    echo "提示：9443 端口已被占用，可在面板内检查。" > "${TRIM_TEMP_LOGFILE}"
+    echo "提示：9443 端口已被占用，可在面板内检查。" > "${TRIM_TEMP_LOGFILE:-/dev/null}"
 fi
 
 exit 0

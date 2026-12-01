@@ -1,20 +1,35 @@
 #!/bin/sh
-# 安装前检查：原生版自带 node/caddy/easytier，这里只校验二进制能跑、TUN 是否可用
+# 安装前检查：原生版自带 node/caddy/easytier，这里只校验二进制位置与 arch，TUN 仅告警
+# 注意：不同飞牛版本对 $TRIM_APPDEST 的指向不一致（可能是应用根，也可能是 target），
+# 因此这里按多个候选路径定位，找不到也不阻断安装，只在安装向导里给出提示，
+# 真正的失败原因会写进启动日志（shares/.../logs/meeko.log）。
 
-ROOT="${TRIM_APPDEST:-/var/apps/meeko-console-client/target}"
+APPNAME=meeko-console-client
+SELF_DIR=$(cd "$(dirname "$0")" 2>/dev/null && pwd)
 
-if [ ! -x "$ROOT/bin/node" ]; then
-    echo "安装包不完整：缺少内置 node 运行时（$ROOT/bin/node）。" > "${TRIM_TEMP_LOGFILE}"
-    exit 1
+try_root() {
+    for c in "${TRIM_APPDEST:-}" "$SELF_DIR/../target" "$SELF_DIR/.." "/var/apps/$APPNAME/target" "/var/apps/$APPNAME"; do
+        [ -n "$c" ] || continue
+        if [ -x "$c/bin/node" ] && [ -f "$c/runner.sh" ]; then
+            echo "$c"
+            return 0
+        fi
+    done
+    return 1
+}
+
+ROOT=$(try_root)
+if [ -z "$ROOT" ]; then
+    echo "提示：未在预期路径找到内置 node（TRIM_APPDEST=$TRIM_APPDEST），已继续安装；若启动失败请查看 shares/$APPNAME/logs/meeko.log。" > "${TRIM_TEMP_LOGFILE:-/dev/null}"
+    exit 0
 fi
 
 if ! "$ROOT/bin/node" --version >/dev/null 2>&1; then
-    echo "内置 node 运行时无法在当前系统执行，请确认安装包架构（x86 / arm）与设备一致。" > "${TRIM_TEMP_LOGFILE}"
-    exit 1
+    echo "提示：内置 node 无法在当前系统执行（$ROOT/bin/node），请确认安装包架构与设备一致（x86 / arm）。" > "${TRIM_TEMP_LOGFILE:-/dev/null}"
 fi
 
 if [ ! -e /dev/net/tun ]; then
-    echo "提示：未检测到 /dev/net/tun，EasyTier 组网将不可用（其余功能正常）。" > "${TRIM_TEMP_LOGFILE}"
+    echo "提示：未检测到 /dev/net/tun，EasyTier 组网将不可用（其余功能正常）。" > "${TRIM_TEMP_LOGFILE:-/dev/null}"
 fi
 
 exit 0

@@ -2,6 +2,15 @@
 
 版本号以仓库根目录的 [`VERSION`](./VERSION) 为准，镜像标签由 CI 自动按该版本生成。
 
+## 0.3.21 — 2026-12-01
+
+### 修复
+
+- **安装时报「缺少内置 node」装不上**：飞牛不同版本给 `$TRIM_APPDEST` 的指向不一致（有的给应用根，有的给 `target`），旧脚本写死 `$TRIM_APPDEST/bin/node` 导致找不到。现在 `cmd/main`、`install_init`、`install_callback`、`upgrade_*`、`uninstall_init` 统一改成按候选路径逐个探测（`$TRIM_APPDEST` → `$TRIM_APPDEST/target` → 脚本所在目录的 `../target` → `/var/apps/<app>/target` → `/var/apps/<app>`），取第一个真正存在 `bin/node` 的目录。
+- 安装阶段的检查不再直接失败：找不到 node 只写提示，安装继续；真跑不起来时把具体路径写进 `shares/meeko-console-client/logs/meeko.log`，一眼能看出是路径问题还是架构不符。
+- `runner.sh` 在应用内 `bin/node` 不可执行时回退到系统 `node`，并在启动日志里说明用了哪个。
+- 升级/卸载时先按进程名清理旧进程，避免路径变化后旧进程残留占着 9443。
+
 ## 0.3.20 — 2026-12-01
 
 ### 变更
