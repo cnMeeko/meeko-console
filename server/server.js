@@ -1149,6 +1149,19 @@ function etListenPorts(cfg) {
   return ports;
 }
 
+// 内核拿到 11010 这类端口后会派生 tcp/udp/wg/ws/quic/wss/faketcp 一串相邻端口（实测 11010-11013），
+// 冲突检查要连派生端口一起看，否则「11012 被占」照样会 bind 失败
+function etLikelyPorts(cfg) {
+  const base = etListenPorts(cfg);
+  const out = [];
+  base.forEach(function (p) {
+    for (let i = 0; i <= 3; i++) {
+      if (out.indexOf(p + i) < 0) out.push(p + i);
+    }
+  });
+  return out;
+}
+
 // 找出正在监听这些端口的进程：读 /proc/net/{tcp,tcp6,udp,udp6} 拿 inode，再到 /proc/*/fd 里对
 function etListenOwners(ports) {
   if (process.platform !== 'linux') return [];
@@ -1345,6 +1358,17 @@ function spawnEt(cfg) {
         etBlockReason = '';
       }
 
+      // 启动即退出时顺手查一次端口归属，是外部程序占着就把原因写进面板（不打日志刷屏）
+      if (alive <= 2 && code !== 0) {
+        const ports = etLikelyPorts(readEtConfig());
+        etFreeListenPorts(ports).then(function (b) {
+          if (b.length) {
+            etBlockReason = etBlockerText(b, ports);
+            etLog('[console] ' + etBlockReason);
+          }
+        }).catch(function () {});
+      }
+
       if (!etManualStop && readEtConfig().enabled) {
         // 连续启动即失败到上限就不再空转，把原因留在面板上等人工处理
         if (alive <= 1 && etRestartCount >= ET_RESTART_MAX) {
@@ -1404,7 +1428,7 @@ async function startEt(cfg) {
 
   // 监听端口如果被别的进程（典型是旧 Docker 版的 docker-proxy）占着，
   // 直接报清楚原因，不要 spawn 出去让它 bind 失败再无限重启
-  const listenPorts = etListenPorts(cfg);
+  const listenPorts = etLikelyPorts(cfg);
   const blockers = await etFreeListenPorts(listenPorts);
   if (blockers.length) {
     etBlockReason = etBlockerText(blockers, listenPorts);
