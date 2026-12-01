@@ -203,8 +203,8 @@
       <div class="card">
         <div class="toolbar">
           <div>
-            <h1 style="font-size:18px">EasyTier 服务端<span class="et-ver" id="etVersion" hidden></span></h1>
-            <p class="desc" style="margin:0">作为服务端/共享节点运行，默认监听 11010（TCP/UDP）与 11011（WS/WG）。</p>
+            <h1 style="font-size:18px"><span id="etTitleText">EasyTier 服务端</span><span class="et-ver" id="etVersion" hidden></span></h1>
+            <p class="desc" style="margin:0" id="etDesc">作为服务端/共享节点运行，默认监听 11010（TCP/UDP）与 11011（WS/WG）。</p>
           </div>
           <button class="btn" id="btnEtRefresh" type="button">刷新状态</button>
         </div>
@@ -1762,6 +1762,13 @@
     $('editionBadge').hidden = false;
     $('editionBadge').textContent = isClient ? '客户端版' : '服务端版';
     $('tabNps').textContent = isClient ? 'NPS 客户端' : 'NPS 内网穿透';
+    $('etTitleText').textContent = isClient ? 'EasyTier 客户端' : 'EasyTier 服务端';
+    $('etDesc').textContent = isClient
+      ? '作为节点加入现有网络：填网络名称与密码，可选虚拟 IP 和对端节点，默认监听 11010。'
+      : '作为服务端/共享节点运行，默认监听 11010（TCP/UDP）与 11011（WS/WG）。';
+    PAGE_HINTS.et = isClient
+      ? 'EasyTier 客户端：填好网络名称、密码，可指定虚拟 IP 和要连的对端，保存即加入组网。'
+      : '内置 EasyTier 服务端，控制台内即可配置主机名、网络名、密码、虚拟 IP 与监听端口。';
     $('loginView').hidden = true;
     $('mainView').hidden = false;
     switchTab('ddns');
