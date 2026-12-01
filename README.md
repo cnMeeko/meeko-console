@@ -362,64 +362,143 @@ chmod 644 /etc/cron.d/meeko-autoupdate
 
 ---
 
-## 📦 飞牛 fnOS 客户端版（FPK）
+## 📦 飞牛 fnOS 原生应用（FPK）
 
-仓库根目录 `FN/` 是飞牛 fnOS 的原生应用工程，打包产物是 `.fpk`。它和服务器版共用同一个镜像，但默认值面向 NAS 场景：面板 9443、HTTPS 站点 8443（飞牛自己占用 443）、七牛备份前缀 `ssl-console-client-backup/`、NPS 走客户端模式。
+`FN/` 是飞牛 fnOS 的**原生应用**工程，产物 `.fpk`，**不需要 Docker**：包内自带 node 运行时、Caddy、`easytier-core` 与 `npc` 客户端，由 `cmd/main` 直接在宿主机拉起进程。面板 9443、HTTPS 站点 8443（飞牛自己占用 443）、七牛备份前缀 `ssl-console-client-backup/`、NPS 走客户端模式。
 
-### 安装
+应用显示名就是「Meeko 面板」，**不带版本号后缀**；版本号只作为应用元数据（应用中心里的版本标记），只有 Release 文件名才带版本。
 
-1. 到 [Releases](https://github.com/cnMeeko/meeko-console/releases) 下载对应架构的包：`meeko-console-client_<版本>_x86.fpk` 或 `_arm.fpk`
+### 安装（手动上传）
+
+1. 到 [Releases](https://github.com/cnMeeko/meeko-console/releases) 下载对应架构：`meeko-console-client_<版本>_x86.fpk` 或 `_arm.fpk`
 2. 飞牛「应用中心 → 手动安装」，上传后按向导装完
-3. 飞牛桌面会出现「Meeko 面板」图标，点开是窗口化的管理界面；也可以直接访问 `http://NAS_IP:9443`
+3. 桌面出现「Meeko 面板」图标，点开是窗口化界面；也可以直接访问 `http://NAS_IP:9443`
 4. 默认账号 `admin / admin`，登录后立刻在「修改账号」里改掉
 
-装完的数据在飞牛共享目录 `<应用数据卷>/shares/meeko-console-client/` 下（`console-data` 存账号/域名/EasyTier/NPS/备份配置，`caddy` 存证书），升级和重装都会自动接回。
+数据在飞牛共享目录 `meeko-console-client/` 下：`console-data`（账号/域名/EasyTier/NPS/备份配置）、`caddy`（证书与 Caddy 数据）、`domains.caddy`（反代片段）、`logs`。升级、重装都会自动接回。
+
+### 加到 FnDepot / Moo 应用源
+
+仓库根目录同时提供两套源索引，推 `v*` tag 后由 Action 自动写入新版本号、sha256 与包大小：
+
+| 商店 | 粘贴这个地址 | 说明 |
+|---|---|---|
+| FnDepot | `https://github.com/cnMeeko/meeko-console` | 读取仓库根 `fnpack.json`（V2 格式，也支持填它的 JSON 直链） |
+| Moo | `https://github.com/cnMeeko/meeko-console` | 首页搜索框可直接粘贴，也支持 `https://raw.githubusercontent.com/cnMeeko/meeko-console/main/moo.json` |
+| 通用 JSON 直链 | `https://raw.githubusercontent.com/cnMeeko/meeko-console/main/fnpack.json` | 任何支持外部源的客户端都能加 |
+
+- FnDepot：`应用源管理 → 添加源`，粘贴仓库地址
+- Moo：`设置 → 应用源设置 → 添加应用源`，或首页搜索框粘贴
+
+加完后在商店里搜「Meeko 面板」，会按设备架构自动选 x86 / arm 包，卡片上显示当前版本，可直接安装或更新。
 
 ### 端口与证书
 
 | 用途 | 端口 | 说明 |
 |---|---|---|
 | 面板 | 9443 | 飞牛桌面入口、手机浏览器都走这个 |
-| HTTPS 站点（反代域名） | 8443 | 由环境变量 `MEEKO_HTTPS_PORT` 控制，默认避开被 fnOS 占用的 443 |
+| HTTPS 站点（反代域名） | 8443 | 环境变量 `MEEKO_HTTPS_PORT` 控制，默认避开被 fnOS 占用的 443 |
 | EasyTier | 11010-11012 | 组网监听，UDP/TCP 都要放行 |
 | NPS 客户端 | 出站 | 不需要入站端口，主动连服务端 8024 |
 
-证书这块要说明清楚：Caddy 用 Let's Encrypt 的 **TLS-ALPN-01** 验证，Let's Encrypt 会固定连 `443`。飞牛的 nginx 已经占了 443，所以在 NAS 上直接签会被挡。三个可选做法：
+证书这块要说清楚：Caddy 走 Let's Encrypt 的 **TLS-ALPN-01** 验证，Let's Encrypt 固定连 `443`。飞牛的 nginx 已经占了 443，所以在 NAS 上直接签会被挡。三个可选做法：
 
-- 路由器上把 **外网 443 → NAS 的 8443** 做端口转发，再把域名 A 记录指向公网 IP，签证书就能通过（推荐，不用动飞牛自带的 web）
+- 路由器上把 **外网 443 → NAS 的 8443** 做端口转发，域名 A 记录指向公网 IP，签证书就能通过（推荐，不用动飞牛自带的 web）
 - 或者用「已有证书上传 / 手动配置」的方式，把别处签好的证书放进来
-- 局域网内自用的话，不签公网证书、只在面板里配反代也完全能用
+- 局域网自用的话，不签公网证书、只在面板里配反代也完全能用
 
 ### NPS 客户端
 
 客户端版没有内置 NPS 服务端，走的是 `npc`：
 
-1. 在远端 NPS 服务端的「客户端」页面新建一个客户端，拿到 `vkey`
+1. 在远端 NPS 服务端的「客户端」页面新建客户端，拿到 `vkey`
 2. 面板 →「NPS 客户端」→ 填服务端地址（如 `1.2.3.4:8024`）+ `vkey` + 连接方式（默认 tcp，TLS 用 wss，UDP 加速用 kcp）
-3. 点「保存并启动」，下面的日志会显示连上与否；隧道本身在服务端的「TCP/UDP 隧道」里配
+3. 点「保存并启动」，日志区会显示连上与否；隧道在服务端的「TCP/UDP 隧道」里配
 
 ### 备份前缀
 
-客户端版默认把七牛云备份放在 `ssl-console-client-backup/`，和服务端版的 `ssl-console-backup/` 分开。要改的话在面板「备份」页改前缀，或用环境变量 `BACKUP_PREFIX` 指定默认值。
+客户端版默认把七牛云备份放在 `ssl-console-client-backup/`，与服务端版的 `ssl-console-backup/` 分开。要改就在面板「备份」页改前缀，或用环境变量 `BACKUP_PREFIX` 指定默认值。
+
+### 运行与排障
+
+原生版是宿主机上的普通进程（Node + Caddy），不是容器：
+
+```bash
+# 看进程
+ps aux | grep -E "meeko-console-client/target|bin/caddy"
+
+# 面板日志 / Caddy 日志
+tail -f /var/apps/meeko-console-client/shares/meeko-console-client/logs/meeko.log
+tail -f /var/apps/meeko-console-client/shares/meeko-console-client/logs/caddy.log
+
+# 手动启停（飞牛的开关同样调它）
+/bin/sh /var/apps/meeko-console-client/target/cmd/main start
+/bin/sh /var/apps/meeko-console-client/target/cmd/main stop
+/bin/sh /var/apps/meeko-console-client/target/cmd/main status
+```
+
+`cmd/main status` 返回 0 表示运行中、3 表示未运行，飞牛应用中心就是按这个判断健康的。改了数据目录里的 `Caddyfile` 后，用面板里任意保存动作触发 reload，或重启面板。
 
 ### 自己打包
+
+CI 会把二进制按架构下载后塞进 `app/bin`，本地打包要自己准备这四样：`node`（22.x）、`caddy`、`easytier-core`、`npc`，放进 `FN/app/bin/` 后再执行：
 
 ```bash
 # 下载 fnpack（Linux/macOS/Windows 都有）
 curl -fsSL -o fnpack https://static2.fnnas.com/fnpack/fnpack-1.3.3-linux-amd64 && chmod +x fnpack
 
+cp -r server FN/app/server && cp -r admin FN/app/admin
+chmod +x FN/cmd/* FN/app/runner.sh FN/app/bin/*
+
 # 打 x86
 sed -i 's/^platform *=.*/platform              = x86/' FN/manifest
 ./fnpack build --directory FN --nosign
 
-# 打 arm（fpk 只是压缩包 + manifest 里的 platform 字段，工具本身不用换架构）
-sed -i 's/^platform *=.*/platform              = arm/' FN/manifest
-./fnpack build --directory FN --nosign
+# 打 arm（换一份 arm 架构的二进制再打，manifest 里的 platform 改成 arm）
 ```
 
-`fnpack build` 不带证书时用 `--nosign`，产物可以手动安装（飞牛会提示未签名）。要正式分发就去飞牛开放平台申请开发者证书，然后 `fnpack cert import -key developer.key -crt developer.crt`，之后去掉 `--nosign` 即可。
+`fnpack build` 不带证书时用 `--nosign`，产物可以手动安装（飞牛会提示未签名）。要正式分发就去飞牛开放平台申请开发者证书，然后 `fnpack cert import -key developer.key -crt developer.crt`，之后去掉 `--nosign`。
 
-CI 里已经自动化：`.github/workflows/fnos-fpk.yml` 按 matrix 打 x86 / arm 两份，校验 manifest 的 `platform`，推 `v*` tag 时自动上传到 Release。
+CI 里已自动化：`.github/workflows/fnos-fpk.yml` 按 matrix 拉取对应架构的 node / caddy / easytier / npc，校验二进制架构后打包，推 `v*` tag 时上传 Release 并回写 `fnpack.json` / `moo.json`。
+
+---
+
+## 🧩 OpenWrt / iStoreOS（IPK）
+
+`OWRT/` 是 OpenWrt 侧的服务包工程，产物 `.ipk`，x86 与 arm 各一份。OpenWrt 是 musl 环境，跑不了飞牛那套 glibc 原生二进制，所以 IPK 用 **Docker 容器**（host 网络）跑同一个镜像，ipk 本身只负责装服务脚本，包内没有架构相关文件（arm 包的 `Architecture` 写 `all`，兼容 `aarch64_cortex-a53` / `aarch64_cortex-a72` / `armv7` 等各种 opkg 架构命名）。
+
+### 安装
+
+前提：设备上已装好 Docker（iStoreOS 在「iStore 应用商店 → Docker」里一键装）。
+
+```bash
+# x86 设备
+opkg install meeko-console_<版本>_x86.ipk
+
+# arm 设备（通用包）
+opkg install meeko-console_<版本>_arm.ipk
+
+# 若 opkg 仍报架构不符
+opkg install --force-architecture meeko-console_<版本>_arm.ipk
+
+# 安装后启动/自启
+/etc/init.d/meeko-console enable
+/etc/init.d/meeko-console start
+```
+
+管理页 `http://设备IP:9443`，默认 `admin / admin`。
+
+### 文件与配置
+
+| 路径 | 用途 |
+|---|---|
+| `/etc/init.d/meeko-console` | 启停脚本（start / stop / restart / status） |
+| `/etc/meeko-console/meeko.env` | 镜像地址、面板端口、HTTPS 端口、备份前缀、附加 docker 参数 |
+| `/etc/meeko-console/data/` | 持久数据：`console-data`、`caddy`、`domains.caddy` |
+
+改完 `meeko.env` 执行 `/etc/init.d/meeko-console restart` 生效；容器日志用 `docker logs -f meeko-console`。
+
+路由器上的 80/443 通常被 uhttpd 占用，所以 HTTPS 站点默认走 8443；要签 Let's Encrypt 就把外网 80/443 转发到设备的 443/8443，或在面板「SSL 证书」页直接上传证书。EasyTier 需要内核带 tun 模块（`/dev/net/tun`），没有的话该功能不可用，其余功能正常。
 
 ## 🩺 常见部署错误
 

@@ -1,8 +1,20 @@
-#!/bin/bash
-# 安装前检查：没有 docker 就直接失败并给出可见提示
+#!/bin/sh
+# 安装前检查：原生版自带 node/caddy/easytier，这里只校验二进制能跑、TUN 是否可用
 
-if ! command -v docker >/dev/null 2>&1; then
-    echo "未检测到 Docker 引擎，Meeko 面板依赖飞牛的容器功能，请先在「应用中心 → Docker」启用后重试。" > "${TRIM_TEMP_LOGFILE}"
+ROOT="${TRIM_APPDEST:-/var/apps/meeko-console-client/target}"
+
+if [ ! -x "$ROOT/bin/node" ]; then
+    echo "安装包不完整：缺少内置 node 运行时（$ROOT/bin/node）。" > "${TRIM_TEMP_LOGFILE}"
     exit 1
 fi
+
+if ! "$ROOT/bin/node" --version >/dev/null 2>&1; then
+    echo "内置 node 运行时无法在当前系统执行，请确认安装包架构（x86 / arm）与设备一致。" > "${TRIM_TEMP_LOGFILE}"
+    exit 1
+fi
+
+if [ ! -e /dev/net/tun ]; then
+    echo "提示：未检测到 /dev/net/tun，EasyTier 组网将不可用（其余功能正常）。" > "${TRIM_TEMP_LOGFILE}"
+fi
+
 exit 0

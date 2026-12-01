@@ -2,6 +2,16 @@
 
 版本号以仓库根目录的 [`VERSION`](./VERSION) 为准，镜像标签由 CI 自动按该版本生成。
 
+## 0.3.20 — 2026-12-01
+
+### 变更
+
+- **飞牛客户端版改为原生应用**：包内直接内置 node 运行时、Caddy、`easytier-core`、`npc`，由 `cmd/main` 在宿主机拉起进程，不再依赖飞牛的 Docker 容器能力。数据仍在 `meeko-console-client` 共享目录，升级自动接回。
+- 修正桌面图标名被拼接版本号的问题：CI 之前会把版本号写进 `app/ui/config` 的 title，现在应用显示名固定为「Meeko 面板」。
+- 新增 **FnDepot / Moo 应用源**：仓库根提供 `fnpack.json`（V2 规范）与 `moo.json`，CI 在发版后自动回写版本号、sha256 与包大小，可直接把仓库地址当源添加。
+- 新增 **OpenWrt / iStoreOS 安装包（IPK）**：`OWRT/` 工程 + `.github/workflows/openwrt-ipk.yml`，x86 与 arm 各一份，用 Docker 容器（host 网络）跑同一镜像。
+- README 补「加到 FnDepot / Moo」「OpenWrt 安装」「原生版运行与排障」三节。
+
 ## 0.3.19 — 2026-12-01
 
 ### 变更

@@ -1,10 +1,16 @@
-#!/bin/bash
-# 升级后：重新拉取镜像并重建容器（数据在 shares 里，不受影响）
+#!/bin/sh
+# 升级后重新拉起：数据目录（shares）不随应用升级变化，配置与证书都保留
+APPNAME=meeko-console-client
+ROOT="${TRIM_APPDEST:-/var/apps/$APPNAME/target}"
+SHARE="/var/apps/${TRIM_APPNAME:-$APPNAME}/shares/${TRIM_APPNAME:-$APPNAME}"
 
-SHARE="/var/apps/${TRIM_APPNAME}/shares/${TRIM_APPNAME}"
-mkdir -p "$SHARE/console-data" "$SHARE/caddy"
-[ -f "$SHARE/domains.caddy" ] || : > "$SHARE/domains.caddy"
+mkdir -p "$SHARE/console-data" "$SHARE/caddy" "$SHARE/caddy-config" "$SHARE/run" "$SHARE/logs"
+[ -f "$SHARE/domains.caddy" ] || echo "# 由 SSL 证书管理控制台自动生成，请勿手工修改" > "$SHARE/domains.caddy"
 
-docker pull ghcr.io/cnmeeko/meeko-console:latest >/dev/null 2>&1 || true
-cd "${TRIM_APPDEST}/docker" 2>/dev/null && docker compose up -d --no-build >/dev/null 2>&1 || true
+for p in "$ROOT/cmd/main" "/var/apps/$APPNAME/target/cmd/main" "/var/apps/$APPNAME/cmd/main"; do
+    if [ -f "$p" ]; then
+        /bin/sh "$p" start >"${TRIM_TEMP_LOGFILE}" 2>&1 || true
+        exit 0
+    fi
+done
 exit 0

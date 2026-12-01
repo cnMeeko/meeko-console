@@ -1,0 +1,21 @@
+# Meeko 面板（飞牛原生版）—— Caddy 站点配置模板
+# 首次启动时复制到数据目录，之后由面板自己维护（升级不会覆盖）
+{
+	# 只监听回环，避免 2019 管理接口暴露到公网
+	admin 127.0.0.1:2019
+	# 证书走 TLS-ALPN，不做自动 HTTP 跳转
+	auto_https disable_redirects
+	# 面板里勾选「HTTP→HTTPS」时 Caddy 才额外监听 HTTP 端口
+	http_port {$MEEKO_HTTP_PORT:8980}
+	# fnOS 自身占用 443，原生版默认让 HTTPS 站点走 8443
+	https_port {$MEEKO_HTTPS_PORT:8443}
+}
+
+# 控制台站点：Caddy 与管理进程都在本机，直接回环转发
+:9443 {
+	encode gzip
+	reverse_proxy 127.0.0.1:9600
+}
+
+# 控制台维护的域名（由内置后端自动生成，请勿手工修改）
+import {$MEEKO_DOMAINS}

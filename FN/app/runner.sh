@@ -1,0 +1,56 @@
+#!/bin/sh
+# Meeko 面板 —— 飞牛原生版启动器（不依赖 Docker）
+# 由 cmd/main 后台调用：runner.sh <app_root> <data_root>
+set -u
+
+APP_ROOT="${1:-$(cd "$(dirname "$0")/.." && pwd)}"
+DATA_ROOT="${2:-/var/apps/meeko-console-client/shares/meeko-console-client}"
+
+export PATH="$APP_ROOT/bin:$PATH"
+export MEEKO_ROOT="$APP_ROOT"
+export DATA_ROOT
+
+mkdir -p "$DATA_ROOT/console-data" "$DATA_ROOT/caddy" "$DATA_ROOT/caddy-config" "$DATA_ROOT/run" "$DATA_ROOT/logs"
+[ -f "$DATA_ROOT/domains.caddy" ] || printf '# 由 SSL 证书管理控制台自动生成，请勿手工修改\n' > "$DATA_ROOT/domains.caddy"
+
+# Caddyfile 放数据目录，升级时不会被覆盖；首次从应用目录复制一份
+[ -f "$DATA_ROOT/Caddyfile" ] || cp "$APP_ROOT/Caddyfile" "$DATA_ROOT/Caddyfile"
+
+# Caddy 的证书/配置数据统一落在数据目录，卸载应用也不会丢证书
+export XDG_DATA_HOME="$DATA_ROOT/caddy"
+export XDG_CONFIG_HOME="$DATA_ROOT/caddy-config"
+
+export CADDYFILE="$DATA_ROOT/Caddyfile"
+export CADDY_SNIPPET="$DATA_ROOT/domains.caddy"
+export CADDY_DATA="$DATA_ROOT/caddy"
+export MEEKO_DOMAINS="$DATA_ROOT/domains.caddy"
+export CADDY_BIN="$APP_ROOT/bin/caddy"
+export MEEKO_HTTP_PORT="${MEEKO_HTTP_PORT:-8980}"
+export MEEKO_HTTPS_PORT="${MEEKO_HTTPS_PORT:-8443}"
+
+export PORT="${PORT:-9600}"
+export HOST="${HOST:-127.0.0.1}"
+export DATA_DIR="$DATA_ROOT/console-data"
+export STATIC_DIR="$APP_ROOT/admin"
+export DDNS_INTERVAL="${DDNS_INTERVAL:-300}"
+export MEEKO_EDITION=client
+export BACKUP_PREFIX="${BACKUP_PREFIX:-ssl-console-client-backup/}"
+export NPC_BIN="$APP_ROOT/bin/npc"
+
+CADDY_LOG="$DATA_ROOT/logs/caddy.log"
+
+"$CADDY_BIN" run --config "$CADDYFILE" --adapter caddyfile >>"$CADDY_LOG" 2>&1 &
+echo $! > "$DATA_ROOT/run/caddy.pid"
+
+# 等 Caddy 管理接口起来，最多 10 秒；失败也继续启动面板，面板里能看到 Caddy 日志
+i=0
+while [ $i -lt 10 ]; do
+  if "$CADDY_BIN" reload --config "$CADDYFILE" --adapter caddyfile --address 127.0.0.1:2019 >/dev/null 2>&1; then
+    echo "[runner] Caddy 已就绪"
+    break
+  fi
+  i=$((i + 1))
+  sleep 1
+done
+
+exec "$APP_ROOT/bin/node" "$APP_ROOT/server/server.js"

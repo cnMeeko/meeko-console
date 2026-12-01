@@ -1,0 +1,117 @@
+name: 构建 OpenWrt IPK
+
+# 打出 iStoreOS / OpenWrt 的 .ipk（x86 与 arm 各一份）。
+# OpenWrt 是 musl 环境，跑不了飞牛那套 glibc 原生二进制，所以这里仍用
+# 同一个 Docker 镜像（host 网络）在设备上运行控制台，ipk 只负责装服务脚本。
+# 包内没有架构相关文件，arm 包用 Architecture=all 以兼容各 opkg 架构命名。
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: "是否发布到 Release（手动触发时填写 tag 名，留空只构建）"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+jobs:
+  ipk:
+    name: 打包 (${{ matrix.label }})
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: x86
+            arch: x86_64
+            suffix: x86
+          - label: arm
+            arch: all
+            suffix: arm
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 读取版本号
+        id: ver
+        run: echo "version=$(cat VERSION | tr -d '[:space:]')" >> "$GITHUB_OUTPUT"
+
+      - name: 组装包目录
+        run: |
+          set -euo pipefail
+          VERSION="${{ steps.ver.outputs.version }}"
+          rm -rf build-ipk && mkdir -p build-ipk/CONTROL build-ipk/data
+          cp OWRT/control/control OWRT/control/postinst OWRT/control/prerm build-ipk/CONTROL/
+          cp -r OWRT/data/. build-ipk/data/
+          sed -i "s/^Version:.*/Version: ${VERSION}/" build-ipk/CONTROL/control
+          sed -i "s/^Architecture:.*/Architecture: ${{ matrix.arch }}/" build-ipk/CONTROL/control
+          chmod +x build-ipk/CONTROL/postinst build-ipk/CONTROL/prerm \
+                   build-ipk/data/etc/init.d/meeko-console
+          cat build-ipk/CONTROL/control
+
+      - name: 打包 ipk
+        run: |
+          set -euo pipefail
+          VERSION="${{ steps.ver.outputs.version }}"
+          SUFFIX="${{ matrix.suffix }}"
+          (cd build-ipk/CONTROL && tar -czf ../control.tar.gz .)
+          (cd build-ipk/data && tar -czf ../data.tar.gz .)
+          echo 2.0 > build-ipk/debian-binary
+          (cd build-ipk && ar r "meeko-console_${VERSION}_${SUFFIX}.ipk" debian-binary control.tar.gz data.tar.gz)
+          mkdir -p dist && cp "build-ipk/meeko-console_${VERSION}_${SUFFIX}.ipk" dist/
+          ls -lh dist
+
+      - name: 校验 ipk 结构
+        run: |
+          set -euo pipefail
+          VERSION="${{ steps.ver.outputs.version }}"
+          SUFFIX="${{ matrix.suffix }}"
+          IPK="dist/meeko-console_${VERSION}_${SUFFIX}.ipk"
+          ar t "$IPK" | grep -q debian-binary
+          ar t "$IPK" | grep -q control.tar.gz
+          tar -tzf build-ipk/control.tar.gz | grep -q "control"
+          tar -xzf build-ipk/control.tar.gz -O ./control | grep -E "^(Package|Version|Architecture):"
+          tar -tzf build-ipk/data.tar.gz | grep -q "etc/init.d/meeko-console"
+          tar -tzf build-ipk/data.tar.gz | grep -q "etc/meeko-console/meeko.env"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ipk-${{ matrix.label }}
+          path: dist/*.ipk
+          retention-days: 7
+
+  release:
+    name: 发布到 Release
+    needs: ipk
+    runs-on: ubuntu-24.04
+    if: startsWith(github.ref, 'refs/tags/') || (github.event_name == 'workflow_dispatch' && inputs.publish != '')
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: ipk-*
+          merge-multiple: true
+          path: dist
+
+      - name: 读取版本号
+        id: ver
+        run: echo "version=$(cat VERSION | tr -d '[:space:]')" >> "$GITHUB_OUTPUT"
+
+      - name: 上传到 Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          TAG="${{ github.ref_type == 'tag' && github.ref_name || inputs.publish }}"
+          VERSION="${{ steps.ver.outputs.version }}"
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" --title "Meeko 面板 v${VERSION}" \
+              --notes "Meeko 面板 v${VERSION}：飞牛 FPK（原生应用）+ OpenWrt/iStoreOS IPK。" || true
+          fi
+          gh release view "$TAG" >/dev/null 2>&1 || sleep 10
+          gh release upload "$TAG" dist/*.ipk --clobber
+          gh release view "$TAG" --json assets --jq '.assets[] | select(.name | endswith(".ipk")) | .name'

@@ -1,12 +1,4 @@
 {
-  "docker-project": {
-    "projects": [
-      {
-        "name": "meeko-console-client",
-        "path": "docker"
-      }
-    ]
-  },
   "data-share": {
     "shares": [
       {

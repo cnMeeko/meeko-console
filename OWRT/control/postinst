@@ -1,0 +1,11 @@
+#!/bin/sh
+# 安装后：准备数据目录、开机自启、立即拉起
+PROG=/etc/meeko-console
+mkdir -p "$PROG/data/console-data" "$PROG/data/caddy"
+[ -f "$PROG/data/domains.caddy" ] || echo "# 由 SSL 证书管理控制台自动生成，请勿手工修改" > "$PROG/data/domains.caddy"
+[ -f "$PROG/data/Caddyfile" ] || : > "$PROG/data/Caddyfile"
+
+/etc/init.d/meeko-console enable >/dev/null 2>&1
+/etc/init.d/meeko-console start >/dev/null 2>&1
+logger -t meeko "Meeko 面板已安装，管理页 http://本机IP:9443"
+exit 0

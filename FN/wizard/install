@@ -4,7 +4,7 @@
     "items": [
       {
         "type": "tips",
-        "helpText": "安装后从飞牛桌面图标打开面板（也可直接访问 <b>http://NAS_IP:9443</b>）。<br>默认账号 <b>admin / admin</b>，登录后请立即修改。<br>EasyTier 组网依赖 TUN 设备（/dev/net/tun），飞牛 NAS 默认具备。<br>飞牛已占用 443，客户端版把 HTTPS 站点的监听端口改成 8443，证书签发方式见 README。"
+        "helpText": "这是飞牛<b>原生应用</b>，不需要 Docker，安装包已内置 node / caddy / easytier / npc。<br>安装后从飞牛桌面图标打开面板（也可直接访问 <b>http://NAS_IP:9443</b>）。<br>默认账号 <b>admin / admin</b>，登录后请立即修改。<br>HTTPS 站点默认监听 <b>8443</b>（飞牛自身占用 443）；证书需 80/443 验证，建议在路由器把外网 443 转发到 NAS 的 8443，或直接上传证书。<br>数据保存在「meeko-console-client」共享目录，卸载不删除。"
       }
     ]
   }

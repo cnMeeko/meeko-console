@@ -1,8 +1,8 @@
 name: 构建飞牛 FPK
 
-# 打出 x86 / arm 两份飞牛原生应用包（.fpk），推 tag 时自动挂到对应 Release。
-# fpk 只是压缩包 + manifest 里的 platform 字段，所以两种架构共用同一套源码，
-# 打包工具统一用 Linux amd64 版 fnpack；真正的架构差异体现在 manifest 的 platform。
+# 打出 x86 / arm 两份飞牛【原生应用】包（.fpk），推 tag 时自动挂到 Release。
+# 原生应用不再依赖 Docker：包内直接内置 node 运行时、caddy、easytier-core 与 npc 客户端，
+# 由 cmd/main 在宿主机上拉起进程，架构差异体现在 manifest.platform 与二进制本体。
 
 on:
   push:
@@ -17,6 +17,11 @@ on:
 permissions:
   contents: write
 
+env:
+  NODE_VER: "22.14.0"
+  NPS_VER: "0.26.10"
+  GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
 jobs:
   fpk:
     name: 打包 (${{ matrix.arch }})
@@ -24,7 +29,19 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        arch: [x86, arm]
+        include:
+          - arch: x86
+            node_arch: x64
+            caddy_arch: amd64
+            et_arch: x86_64
+            nps_arch: amd64
+            expect_file: "x86-64"
+          - arch: arm
+            node_arch: arm64
+            caddy_arch: arm64
+            et_arch: aarch64
+            nps_arch: arm64
+            expect_file: "aarch64"
     steps:
       - uses: actions/checkout@v4
 
@@ -38,28 +55,91 @@ jobs:
           chmod +x /usr/local/bin/fnpack
           fnpack --help >/dev/null
 
-      - name: 生成打包目录（写入版本与目标架构）
+      - name: 准备应用目录
         run: |
           rm -rf build-fpk
           cp -r FN build-fpk
+          cp -r server build-fpk/app/server
+          cp -r admin build-fpk/app/admin
+          mkdir -p build-fpk/app/bin
+          chmod +x build-fpk/cmd/* build-fpk/app/runner.sh
+
+      - name: 下载运行时二进制（node / caddy / easytier / npc）
+        run: |
+          set -euo pipefail
+          BIN=build-fpk/app/bin
+
+          echo "::group::node"
+          curl -fsSL -o /tmp/node.tar.xz "https://nodejs.org/dist/v${NODE_VER}/node-v${NODE_VER}-linux-${{ matrix.node_arch }}.tar.xz"
+          tar -xJf /tmp/node.tar.xz -C /tmp
+          cp "/tmp/node-v${NODE_VER}-linux-${{ matrix.node_arch }}/bin/node" "$BIN/node"
+          echo "::endgroup::"
+
+          echo "::group::caddy"
+          CADDY_URL=$(gh api repos/caddyserver/caddy/releases/latest \
+            --jq '.assets[] | select(.name | test("linux_${{ matrix.caddy_arch }}.tar.gz$")) | .browser_download_url' | head -n1)
+          test -n "$CADDY_URL"
+          curl -fsSL -o /tmp/caddy.tar.gz "$CADDY_URL"
+          tar -xzf /tmp/caddy.tar.gz -C /tmp caddy
+          cp /tmp/caddy "$BIN/caddy"
+          echo "caddy <- $CADDY_URL"
+          echo "::endgroup::"
+
+          echo "::group::easytier"
+          ET_URL=$(gh api repos/easytier/easytier/releases/latest \
+            --jq '.assets[] | select(.name | test("linux-${{ matrix.et_arch }}-v.*\\.zip$")) | .browser_download_url' | head -n1)
+          test -n "$ET_URL"
+          curl -fsSL -o /tmp/et.zip "$ET_URL"
+          rm -rf /tmp/et && mkdir -p /tmp/et
+          unzip -o -q /tmp/et.zip -d /tmp/et
+          find /tmp/et -type f -name 'easytier-core' -exec cp {} "$BIN/easytier-core" \;
+          echo "easytier <- $ET_URL"
+          echo "::endgroup::"
+
+          echo "::group::npc"
+          curl -fsSL -o /tmp/npc.tar.gz "https://github.com/ehang-io/nps/releases/download/v${NPS_VER}/linux_${{ matrix.nps_arch }}_client.tar.gz"
+          rm -rf /tmp/npc && mkdir -p /tmp/npc
+          tar -xzf /tmp/npc.tar.gz -C /tmp/npc
+          cp /tmp/npc/npc "$BIN/npc"
+          echo "::endgroup::"
+
+          chmod +x "$BIN"/*
+          ls -lh "$BIN"
+
+      - name: 校验二进制架构
+        run: |
+          set -euo pipefail
+          for f in build-fpk/app/bin/node build-fpk/app/bin/caddy build-fpk/app/bin/easytier-core build-fpk/app/bin/npc; do
+            desc=$(file -b "$f")
+            echo "$f -> $desc"
+            echo "$desc" | grep -q "${{ matrix.expect_file }}"
+          done
+
+      - name: 写入版本与目标架构
+        run: |
+          set -euo pipefail
           VERSION="${{ steps.ver.outputs.version }}"
           ARCH="${{ matrix.arch }}"
           sed -i "s/^version *=.*/version               = ${VERSION}/" build-fpk/manifest
           sed -i "s/^platform *=.*/platform              = ${ARCH}/" build-fpk/manifest
-          # 版本号同步进 UI 入口，避免应用中心显示旧版本
-          sed -i "s/\"title\": \"Meeko 面板\"/\"title\": \"Meeko 面板 ${VERSION}\"/" build-fpk/app/ui/config || true
           echo "--- manifest ---"
           cat build-fpk/manifest
 
       - name: 打包
         run: |
+          set -euo pipefail
           fnpack build --directory build-fpk --nosign
           mkdir -p dist
           mv meeko-console-client.fpk "dist/meeko-console-client_${{ steps.ver.outputs.version }}_${{ matrix.arch }}.fpk"
           ls -lh dist
-          # 校验：解开看 manifest 里的 platform 是否为目标架构
           tar -xzf "dist/meeko-console-client_${{ steps.ver.outputs.version }}_${{ matrix.arch }}.fpk" -O manifest | tee /tmp/manifest.txt
           grep -q "platform *= *${{ matrix.arch }}" /tmp/manifest.txt
+          grep -q "version *= *${{ steps.ver.outputs.version }}" /tmp/manifest.txt
+          # 二进制必须真的进包了
+          tar -tzf "dist/meeko-console-client_${{ steps.ver.outputs.version }}_${{ matrix.arch }}.fpk" | grep -E "app\.tgz" >/dev/null
+          tar -xzf "dist/meeko-console-client_${{ steps.ver.outputs.version }}_${{ matrix.arch }}.fpk" -O app.tgz > /tmp/app.tgz
+          tar -tzf /tmp/app.tgz | grep -q "bin/node"
+          tar -tzf /tmp/app.tgz | grep -q "bin/caddy"
 
       - uses: actions/upload-artifact@v4
         with:
@@ -89,13 +169,53 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          set -euo pipefail
           TAG="${{ github.ref_type == 'tag' && github.ref_name || inputs.publish }}"
           VERSION="${{ steps.ver.outputs.version }}"
           if ! gh release view "$TAG" >/dev/null 2>&1; then
-            # 与 docker-build.yml 的 release job 可能同时创建，让另一个先建好就继续
             gh release create "$TAG" --title "Meeko 面板 v${VERSION}" \
-              --notes "Meeko 面板 v${VERSION}：飞牛（fnOS）原生应用包，x86 / arm 各一份，在飞牛应用中心「手动安装」选择对应架构的 .fpk 即可。" || true
+              --notes "Meeko 面板 v${VERSION}：飞牛（fnOS）原生应用包（免 Docker），x86 / arm 各一份。" || true
           fi
-          gh release view "$TAG" >/dev/null 2>&1 || { echo "Release ${TAG} 仍不存在，等待另一个 workfl 创建"; sleep 10; }
+          gh release view "$TAG" >/dev/null 2>&1 || sleep 10
           gh release upload "$TAG" dist/*.fpk --clobber
-          gh release view "$TAG" --json assets --jq '.assets[].name'
+          gh release view "$TAG" --json assets --jq '.assets[] | select(.name | endswith(".fpk")) | .name'
+
+      - name: 生成 FnDepot / Moo 源索引
+        run: |
+          set -euo pipefail
+          VERSION="${{ steps.ver.outputs.version }}"
+          TAG="${{ github.ref_type == 'tag' && github.ref_name || inputs.publish }}"
+          X86="dist/meeko-console-client_${VERSION}_x86.fpk"
+          ARM="dist/meeko-console-client_${VERSION}_arm.fpk"
+          python3 scripts/gen-source-index.py \
+            --version "$VERSION" \
+            --tag "$TAG" \
+            --repo "cnMeeko/meeko-console" \
+            --x86-file "$X86" \
+            --arm-file "$ARM" \
+            --x86-url "https://github.com/cnMeeko/meeko-console/releases/download/${TAG}/meeko-console-client_${VERSION}_x86.fpk" \
+            --arm-url "https://github.com/cnMeeko/meeko-console/releases/download/${TAG}/meeko-console-client_${VERSION}_arm.fpk"
+          echo "--- fnpack.json 片段 ---"
+          head -n 40 fnpack.json
+
+      - name: 提交源索引
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          # 先把刚生成的索引挪出工作区，再切到 main，避免 tag 检出状态下丢文件
+          cp fnpack.json /tmp/fnpack.json
+          cp moo.json /tmp/moo.json
+          git config user.name "cnMeeko"
+          git config user.email "cmd086@126.com"
+          git fetch origin main --depth=1
+          git checkout -B main origin/main
+          cp /tmp/fnpack.json fnpack.json
+          cp /tmp/moo.json moo.json
+          git add fnpack.json moo.json
+          if git diff --cached --quiet; then
+            echo "源索引没有变化，跳过提交"
+          else
+            git commit -m "chore(source): 更新应用源索引到 v${{ steps.ver.outputs.version }}"
+            git push origin main
+          fi

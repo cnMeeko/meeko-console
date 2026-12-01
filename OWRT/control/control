@@ -1,0 +1,11 @@
+Package: meeko-console
+Version: 0.0.0
+Architecture: all
+Maintainer: cnMeeko <cmd086@126.com>
+Section: utils
+Priority: optional
+Source: https://github.com/cnMeeko/meeko-console
+Homepage: https://github.com/cnMeeko/meeko-console
+Description: Meeko panel - SSL certificate + DDNS + EasyTier + NPS client + backup console.
+ Runs the Meeko console in a Docker container (host network), management page on
+ port 9443. Works on iStoreOS / OpenWrt x86 and arm devices with Docker installed.

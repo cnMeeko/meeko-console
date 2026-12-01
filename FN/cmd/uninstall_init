@@ -1,4 +1,15 @@
-#!/bin/bash
-# 卸载前停掉容器（保留 shares 数据，重新安装可接回）
-cd "${TRIM_APPDEST}/docker" 2>/dev/null && docker compose down >/dev/null 2>&1 || docker stop meeko-console-client >/dev/null 2>&1 || true
+#!/bin/sh
+# 卸载前停止进程；shares 里的数据保留，重新安装可接回
+APPNAME=meeko-console-client
+ROOT="${TRIM_APPDEST:-/var/apps/$APPNAME/target}"
+
+for p in "$ROOT/cmd/main" "/var/apps/$APPNAME/target/cmd/main" "/var/apps/$APPNAME/cmd/main"; do
+    if [ -f "$p" ]; then
+        /bin/sh "$p" stop >/dev/null 2>&1
+        exit 0
+    fi
+done
+
+pkill -f "$ROOT/server/server.js" >/dev/null 2>&1 || true
+pkill -f "$ROOT/bin/caddy run" >/dev/null 2>&1 || true
 exit 0

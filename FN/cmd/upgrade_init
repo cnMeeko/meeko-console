@@ -1,4 +1,16 @@
-#!/bin/bash
-# 升级前：先停容器，避免镜像层替换时占用
-docker stop meeko-console-client >/dev/null 2>&1 || true
+#!/bin/sh
+# 升级前停掉旧进程，避免升级过程中端口被旧版本占着
+APPNAME=meeko-console-client
+ROOT="${TRIM_APPDEST:-/var/apps/$APPNAME/target}"
+
+for p in "$ROOT/cmd/main" "/var/apps/$APPNAME/target/cmd/main" "/var/apps/$APPNAME/cmd/main"; do
+    if [ -f "$p" ]; then
+        /bin/sh "$p" stop >/dev/null 2>&1
+        exit 0
+    fi
+done
+
+# 兜底：按进程命令行清理（路径里带应用名，不会误伤其他程序）
+pkill -f "$ROOT/server/server.js" >/dev/null 2>&1 || true
+pkill -f "$ROOT/bin/caddy run" >/dev/null 2>&1 || true
 exit 0

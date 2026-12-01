@@ -1,0 +1,5 @@
+#!/bin/sh
+# 卸载前：停容器、取消开机自启（/etc/meeko-console 下的数据保留）
+/etc/init.d/meeko-console stop >/dev/null 2>&1
+/etc/init.d/meeko-console disable >/dev/null 2>&1
+exit 0

@@ -1,14 +1,21 @@
-#!/bin/bash
-# 安装后准备数据目录与 Caddy 域名片段占位文件（否则 docker 会把挂载点建成目录）
+#!/bin/sh
+# 安装后准备数据目录（面板数据、Caddy 数据、Caddyfile 模板、日志）
 
-SHARE="/var/apps/${TRIM_APPNAME}/shares/${TRIM_APPNAME}"
-mkdir -p "$SHARE/console-data" "$SHARE/caddy"
-if [ ! -f "$SHARE/domains.caddy" ]; then
-    : > "$SHARE/domains.caddy"
-fi
+APPNAME=meeko-console-client
+ROOT="${TRIM_APPDEST:-/var/apps/$APPNAME/target}"
+SHARE="/var/apps/${TRIM_APPNAME:-$APPNAME}/shares/${TRIM_APPNAME:-$APPNAME}"
+
+mkdir -p "$SHARE/console-data" "$SHARE/caddy" "$SHARE/caddy-config" "$SHARE/run" "$SHARE/logs"
+[ -f "$SHARE/domains.caddy" ] || printf '# 由 SSL 证书管理控制台自动生成，请勿手工修改\n' > "$SHARE/domains.caddy"
+[ -f "$SHARE/Caddyfile" ] || cp "$ROOT/Caddyfile" "$SHARE/Caddyfile" 2>/dev/null || true
+
+# 数据目录只给 root，避免面板里的账号/密钥被其他应用读到
 chmod 700 "$SHARE/console-data" 2>/dev/null || true
+chmod 700 "$SHARE/caddy" 2>/dev/null || true
 
-# 镜像在宿主 docker 里拉取，首次启动会稍慢；这里做一次静默预拉，失败不影响安装
-docker pull ghcr.io/cnmeeko/meeko-console:latest >/dev/null 2>&1 || true
+# 面板端口预检：9443 被占用时给出提示，不影响安装
+if command -v ss >/dev/null 2>&1 && ss -lnt 2>/dev/null | grep -q ':9443 '; then
+    echo "提示：9443 端口已被占用，可在面板内检查。" > "${TRIM_TEMP_LOGFILE}"
+fi
 
 exit 0
