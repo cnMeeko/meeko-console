@@ -1,0 +1,8 @@
+#!/bin/bash
+# 安装前检查：没有 docker 就直接失败并给出可见提示
+
+if ! command -v docker >/dev/null 2>&1; then
+    echo "未检测到 Docker 引擎，Meeko 面板依赖飞牛的容器功能，请先在「应用中心 → Docker」启用后重试。" > "${TRIM_TEMP_LOGFILE}"
+    exit 1
+fi
+exit 0

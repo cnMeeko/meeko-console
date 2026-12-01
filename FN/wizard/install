@@ -1,0 +1,11 @@
+[
+  {
+    "stepTitle": "安装说明",
+    "items": [
+      {
+        "type": "tips",
+        "helpText": "安装后从飞牛桌面图标打开面板（也可直接访问 <b>http://NAS_IP:9443</b>）。<br>默认账号 <b>admin / admin</b>，登录后请立即修改。<br>EasyTier 组网依赖 TUN 设备（/dev/net/tun），飞牛 NAS 默认具备。<br>飞牛已占用 443，客户端版把 HTTPS 站点的监听端口改成 8443，证书签发方式见 README。"
+      }
+    ]
+  }
+]

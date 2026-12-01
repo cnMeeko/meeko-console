@@ -10,6 +10,7 @@ const { spawn, spawnSync } = require('child_process');
 const ddns = require('./ddns');
 const backup = require('./backup');
 const nps = require('./nps');
+const npc = require('./npc');
 
 const PORT = Number(process.env.PORT || 9600);
 const HOST = process.env.HOST || '127.0.0.1';
@@ -414,6 +415,48 @@ async function handle(req, res, route, url) {
       return send(res, 400, { message: '未知操作' });
     }
     return send(res, 200, etState());
+  }
+
+  if (route === '/npc' && req.method === 'GET') {
+    return send(res, 200, npc.state());
+  }
+
+  if (route === '/npc' && req.method === 'PUT') {
+    const body = await readBody(req);
+    const cfg = npc.normalize(body);
+    const invalid = npc.validate(cfg);
+    if (invalid) return send(res, 400, { message: invalid });
+    cfg.enabled = true;
+    npc.writeConfig(cfg);
+    try {
+      await npc.start(cfg);
+    } catch (e) {
+      return send(res, 500, { message: e.message });
+    }
+    return send(res, 200, npc.state());
+  }
+
+  if (route === '/npc/action' && req.method === 'POST') {
+    const body = await readBody(req);
+    const cfg = npc.readConfig();
+    if (body.action === 'stop') {
+      cfg.enabled = false;
+      npc.writeConfig(cfg);
+      await npc.stop();
+    } else if (body.action === 'start' || body.action === 'restart') {
+      const invalid = npc.validate(cfg);
+      if (invalid) return send(res, 400, { message: invalid });
+      cfg.enabled = true;
+      npc.writeConfig(cfg);
+      try {
+        await npc.start(cfg);
+      } catch (e) {
+        return send(res, 500, { message: e.message });
+      }
+    } else {
+      return send(res, 400, { message: '未知操作' });
+    }
+    return send(res, 200, npc.state());
   }
 
   if (route === '/domains' && req.method === 'GET') {
@@ -905,13 +948,21 @@ if (etBoot.enabled) {
 // 容器启动后开始 DDNS 定时检查
 ddns.start();
 
-// NPS 服务端：先生成配置，再拉起进程
-nps.ensureConf();
-setTimeout(function () {
-  nps.bootStart().catch(function (e) {
-    console.error('[console] NPS 启动失败:', e.message);
-  });
-}, 800);
+// 服务端版：内置 NPS 服务端并自动拉起；客户端版：改为连接远端 NPS 的 npc
+if (EDITION === 'client') {
+  setTimeout(function () {
+    npc.bootStart().catch(function (e) {
+      console.error('[console] NPC 启动失败:', e.message);
+    });
+  }, 800);
+} else {
+  nps.ensureConf();
+  setTimeout(function () {
+    nps.bootStart().catch(function (e) {
+      console.error('[console] NPS 启动失败:', e.message);
+    });
+  }, 800);
+}
 
 server.listen(PORT, HOST, function () {
   console.log('[console] Meeko 面板服务已启动（' + EDITION + ' 版），监听 ' + HOST + ':' + PORT);

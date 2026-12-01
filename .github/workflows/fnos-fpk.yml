@@ -1,0 +1,101 @@
+name: 构建飞牛 FPK
+
+# 打出 x86 / arm 两份飞牛原生应用包（.fpk），推 tag 时自动挂到对应 Release。
+# fpk 只是压缩包 + manifest 里的 platform 字段，所以两种架构共用同一套源码，
+# 打包工具统一用 Linux amd64 版 fnpack；真正的架构差异体现在 manifest 的 platform。
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: "是否发布到 Release（手动触发时填写 tag 名，留空只构建）"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+jobs:
+  fpk:
+    name: 打包 (${{ matrix.arch }})
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x86, arm]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 读取版本号
+        id: ver
+        run: echo "version=$(cat VERSION | tr -d '[:space:]')" >> "$GITHUB_OUTPUT"
+
+      - name: 下载 fnpack
+        run: |
+          curl -fsSL -o /usr/local/bin/fnpack https://static2.fnnas.com/fnpack/fnpack-1.3.3-linux-amd64
+          chmod +x /usr/local/bin/fnpack
+          fnpack --help >/dev/null
+
+      - name: 生成打包目录（写入版本与目标架构）
+        run: |
+          rm -rf build-fpk
+          cp -r FN build-fpk
+          VERSION="${{ steps.ver.outputs.version }}"
+          ARCH="${{ matrix.arch }}"
+          sed -i "s/^version *=.*/version               = ${VERSION}/" build-fpk/manifest
+          sed -i "s/^platform *=.*/platform              = ${ARCH}/" build-fpk/manifest
+          # 版本号同步进 UI 入口，避免应用中心显示旧版本
+          sed -i "s/\"title\": \"Meeko 面板\"/\"title\": \"Meeko 面板 ${VERSION}\"/" build-fpk/app/ui/config || true
+          echo "--- manifest ---"
+          cat build-fpk/manifest
+
+      - name: 打包
+        run: |
+          fnpack build --directory build-fpk --nosign
+          mkdir -p dist
+          mv meeko-console-client.fpk "dist/meeko-console-client_${{ steps.ver.outputs.version }}_${{ matrix.arch }}.fpk"
+          ls -lh dist
+          # 校验：解开看 manifest 里的 platform 是否为目标架构
+          tar -xzf "dist/meeko-console-client_${{ steps.ver.outputs.version }}_${{ matrix.arch }}.fpk" -O manifest | tee /tmp/manifest.txt
+          grep -q "platform *= *${{ matrix.arch }}" /tmp/manifest.txt
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fpk-${{ matrix.arch }}
+          path: dist/*.fpk
+          retention-days: 7
+
+  release:
+    name: 发布到 Release
+    needs: fpk
+    runs-on: ubuntu-24.04
+    if: startsWith(github.ref, 'refs/tags/') || inputs.publish != ''
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: fpk-*
+          merge-multiple: true
+          path: dist
+
+      - name: 读取版本号
+        id: ver
+        run: echo "version=$(cat VERSION | tr -d '[:space:]')" >> "$GITHUB_OUTPUT"
+
+      - name: 发布
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${{ github.ref_type == 'tag' && github.ref_name || inputs.publish }}"
+          VERSION="${{ steps.ver.outputs.version }}"
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            # 与 docker-build.yml 的 release job 可能同时创建，让另一个先建好就继续
+            gh release create "$TAG" --title "Meeko 面板 v${VERSION}" \
+              --notes "Meeko 面板 v${VERSION}：飞牛（fnOS）原生应用包，x86 / arm 各一份，在飞牛应用中心「手动安装」选择对应架构的 .fpk 即可。" || true
+          fi
+          gh release view "$TAG" >/dev/null 2>&1 || { echo "Release ${TAG} 仍不存在，等待另一个 workfl 创建"; sleep 10; }
+          gh release upload "$TAG" dist/*.fpk --clobber
+          gh release view "$TAG" --json assets --jq '.assets[].name'

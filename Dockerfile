@@ -18,7 +18,7 @@ ARG NPS_VERSION=0.26.10
 ARG TARGETARCH=amd64
 
 # 版本号由 CI 读取 VERSION 文件传入，本地构建时用默认值
-ARG VERSION=0.3.16
+ARG VERSION=0.3.17
 # 镜像角色标识：本镜像内置 Caddy / EasyTier / NPS 服务端，属于装在服务器上的服务端版
 ARG EDITION=server
 LABEL org.opencontainers.image.title="meeko-console" \
@@ -37,9 +37,13 @@ RUN apk add --no-cache libstdc++ libgcc ca-certificates tzdata curl tar \
     && echo "Asia/Shanghai" > /etc/timezone \
     && mkdir -p /opt/nps /console-data/nps/conf \
     && curl -fsSL -o /tmp/nps.tar.gz "https://github.com/ehang-io/nps/releases/download/v${NPS_VERSION}/linux_${TARGETARCH}_server.tar.gz" \
+    && curl -fsSL -o /tmp/npc.tar.gz "https://github.com/ehang-io/nps/releases/download/v${NPS_VERSION}/linux_${TARGETARCH}_client.tar.gz" \
     && tar -xzf /tmp/nps.tar.gz -C /opt/nps \
-    && rm -rf /opt/nps/web /opt/nps/conf /tmp/nps.tar.gz \
-    && chmod +x /opt/nps/nps \
+    && mkdir -p /tmp/npc-pkg \
+    && tar -xzf /tmp/npc.tar.gz -C /tmp/npc-pkg \
+    && cp /tmp/npc-pkg/npc /opt/nps/npc \
+    && rm -rf /opt/nps/web /opt/nps/conf /tmp/nps.tar.gz /tmp/npc.tar.gz /tmp/npc-pkg \
+    && chmod +x /opt/nps/nps /opt/nps/npc \
     && ln -sfn /console-data/nps/conf /opt/nps/conf \
     && apk del tzdata curl tar
 
@@ -50,13 +54,18 @@ COPY --from=easytier /usr/local/bin/easytier-core /usr/local/bin/easytier-core
 WORKDIR /app
 COPY server/ /app/server/
 COPY admin/ /app/admin/
+# Caddyfile 与域名片段内置一份：server 版会在 compose 里挂载覆盖，
+# 飞牛客户端版不挂载也能直接跑
+COPY Caddyfile /etc/caddy/Caddyfile
+COPY domains.caddy /etc/caddy/domains.caddy
 COPY entrypoint.sh /app/entrypoint.sh
 RUN sed -i 's/\r$//' /app/entrypoint.sh \
     && chmod +x /app/entrypoint.sh /usr/local/bin/caddy /usr/local/bin/easytier-core \
     && node --version \
     && caddy version \
     && (easytier-core --version || true) \
-    && /opt/nps/nps -version
+    && /opt/nps/nps -version \
+    && /opt/nps/npc -version
 
 ENV PORT=9600 \
     HOST=127.0.0.1 \
@@ -71,6 +80,7 @@ ENV PORT=9600 \
     MEEKO_EDITION=server \
     VERSION=${VERSION} \
     NPS_BIN=/opt/nps/nps \
+    NPC_BIN=/opt/nps/npc \
     NPS_VERSION=${NPS_VERSION} \
     NPS_WEB_PORT=18080 \
     NPS_BRIDGE_PORT=8024

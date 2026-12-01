@@ -1,0 +1,4 @@
+#!/bin/bash
+# 卸载前停掉容器（保留 shares 数据，重新安装可接回）
+cd "${TRIM_APPDEST}/docker" 2>/dev/null && docker compose down >/dev/null 2>&1 || docker stop meeko-console-client >/dev/null 2>&1 || true
+exit 0

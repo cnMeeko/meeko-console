@@ -10,6 +10,9 @@ const https = require('https');
 const { spawnSync } = require('child_process');
 
 const DATA_DIR = process.env.DATA_DIR || '/console-data';
+// 备份对象前缀：客户端版默认与服务器版区分开，避免混进同一目录
+const DEFAULT_PREFIX = process.env.BACKUP_PREFIX
+  || (process.env.MEEKO_EDITION === 'client' ? 'ssl-console-client-backup/' : 'ssl-console-backup/');
 const CADDY_SNIPPET = process.env.CADDY_SNIPPET || '/etc/caddy/domains.caddy';
 const QINIU_FILE = path.join(DATA_DIR, 'qiniu.json');
 const BACKUP_VERSION = 1;
@@ -132,7 +135,7 @@ function publicQiniuConfig() {
     secretKey: c.secretKey ? maskSecret(c.secretKey) : '',
     bucket: c.bucket || '',
     domain: c.domain || '',
-    prefix: c.prefix || 'ssl-console-backup/',
+    prefix: c.prefix || DEFAULT_PREFIX,
     region: c.region || DEFAULT_REGION,
     regions: Object.keys(REGIONS).map(function (id) { return { id: id, label: REGIONS[id].label, iovip: REGIONS[id].iovip }; }),
     hasKey: !!c.accessKey && !!c.secretKey
@@ -167,7 +170,7 @@ function saveQiniuConfig(input) {
   }
   if (cfg.prefix && !/^[A-Za-z0-9._\-\/]+$/.test(cfg.prefix)) throw new Error('前缀只能包含字母数字和 . _ - /');
   if (cfg.prefix && cfg.prefix.slice(-1) !== '/') cfg.prefix += '/';
-  if (!cfg.prefix) cfg.prefix = 'ssl-console-backup/';
+  if (!cfg.prefix) cfg.prefix = DEFAULT_PREFIX;
   writeQiniuConfig(cfg);
   return cfg;
 }
@@ -343,7 +346,7 @@ async function listQiniu() {
   const cfg = readQiniuConfig();
   if (!cfg.accessKey || !cfg.secretKey || !cfg.bucket) throw new Error('请先配置七牛云 AccessKey / SecretKey / Bucket');
   const qs = 'bucket=' + encodeURIComponent(cfg.bucket)
-    + '&prefix=' + encodeURIComponent(cfg.prefix || '')
+    + '&prefix=' + encodeURIComponent(cfg.prefix || DEFAULT_PREFIX)
     + '&limit=100';
   const pathWithQuery = '/list?' + qs;
   const auth = manageToken(cfg.accessKey, cfg.secretKey, pathWithQuery);

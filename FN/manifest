@@ -1,0 +1,15 @@
+appname               = meeko-console-client
+version               = 0.3.17
+display_name          = Meeko 面板
+desc                  = SSL 证书 + DDNS + EasyTier 组网 + NPS 客户端 + 备份还原一体化控制台（飞牛客户端版）
+platform              = x86
+source                = thirdparty
+maintainer            = cnMeeko
+distributor           = cnMeeko
+service_port          = 9443
+checkport             = true
+os_min_version        = 0.9.0
+desktop_uidir         = ui
+desktop_applaunchname = meeko-console-client.Application
+ctl_stop              = true
+changelog             = 首个飞牛客户端版：面板 + DDNS + SSL + EasyTier + NPS 客户端 + 本地/七牛备份

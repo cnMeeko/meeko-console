@@ -1,0 +1,4 @@
+#!/bin/bash
+# 升级前：先停容器，避免镜像层替换时占用
+docker stop meeko-console-client >/dev/null 2>&1 || true
+exit 0

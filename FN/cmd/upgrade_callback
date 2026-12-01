@@ -1,0 +1,10 @@
+#!/bin/bash
+# 升级后：重新拉取镜像并重建容器（数据在 shares 里，不受影响）
+
+SHARE="/var/apps/${TRIM_APPNAME}/shares/${TRIM_APPNAME}"
+mkdir -p "$SHARE/console-data" "$SHARE/caddy"
+[ -f "$SHARE/domains.caddy" ] || : > "$SHARE/domains.caddy"
+
+docker pull ghcr.io/cnmeeko/meeko-console:latest >/dev/null 2>&1 || true
+cd "${TRIM_APPDEST}/docker" 2>/dev/null && docker compose up -d --no-build >/dev/null 2>&1 || true
+exit 0

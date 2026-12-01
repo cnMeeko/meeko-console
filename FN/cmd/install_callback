@@ -1,0 +1,14 @@
+#!/bin/bash
+# 安装后准备数据目录与 Caddy 域名片段占位文件（否则 docker 会把挂载点建成目录）
+
+SHARE="/var/apps/${TRIM_APPNAME}/shares/${TRIM_APPNAME}"
+mkdir -p "$SHARE/console-data" "$SHARE/caddy"
+if [ ! -f "$SHARE/domains.caddy" ]; then
+    : > "$SHARE/domains.caddy"
+fi
+chmod 700 "$SHARE/console-data" 2>/dev/null || true
+
+# 镜像在宿主 docker 里拉取，首次启动会稍慢；这里做一次静默预拉，失败不影响安装
+docker pull ghcr.io/cnmeeko/meeko-console:latest >/dev/null 2>&1 || true
+
+exit 0

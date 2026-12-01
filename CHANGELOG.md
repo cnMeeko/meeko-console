@@ -2,6 +2,21 @@
 
 版本号以仓库根目录的 [`VERSION`](./VERSION) 为准，镜像标签由 CI 自动按该版本生成。
 
+## 0.3.17 — 2026-12-01
+
+### 新增
+
+- **飞牛 fnOS 原生应用（客户端版）**：仓库根新增 `FN/` 打包工程，产出 `.fpk`，在飞牛应用中心「手动安装」即可用，桌面图标点开就是面板（iframe 窗口）。CI 同时出 x86 / arm 两份，推 tag 后自动挂到 Release。
+- 客户端版复用同一个镜像，但换了一套默认值：`MEEKO_EDITION=client`、面板 9443、HTTPS 站点 8443（绕开飞牛自带的 443）、七牛备份对象前缀默认 `ssl-console-client-backup/`。
+- **NPS 客户端（npc）**：面板新增「NPS 客户端」页，填服务端地址 + vkey + 连接方式（tcp/udp/ws/wss/kcp）即可把本机挂到远端 NPS，日志与启停都在面板里；客户端版启动时自动拉起，服务端版仍然跑内置 NPS 服务端。
+- 镜像内新增 `npc` 二进制（与 `nps` 同版本、同架构），Dockerfile 一并下载。
+- `Caddyfile` 的 HTTPS 监听端口改为 `{$MEEKO_HTTPS_PORT:443}`，装在占用 443 的 NAS 上可以改端口。
+- 新增 `.github/workflows/fnos-fpk.yml`：matrix 打包 x86 / arm，校验 manifest 里的 `platform`，tag 触发时上传到 Release。
+
+### 变更
+
+- 镜像内置一份 `Caddyfile` / `domains.caddy`，客户端版不必再挂载配置文件。
+
 ## 0.3.16 — 2026-11-30
 
 ### 新增

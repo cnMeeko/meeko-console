@@ -232,6 +232,40 @@
       </div>
     </div>
 
+    <div id="npcPanel" hidden>
+      <div class="card">
+        <div class="toolbar">
+          <div>
+            <h1 style="font-size:18px">NPS 客户端<span class="et-ver" id="npcVersion" hidden></span></h1>
+            <p class="desc" style="margin:0">作为客户端连到远端 NPS 服务端；隧道在服务端「客户端」页面里配置，本机只负责把连接挂上去。</p>
+          </div>
+          <button class="btn" id="btnNpcCliRefresh" type="button">刷新状态</button>
+        </div>
+        <div class="et-status" id="npcStatus">正在读取…</div>
+        <div class="et-grid">
+          <div class="field"><label>服务端地址</label><input id="npcServer" placeholder="如 1.2.3.4:8024" autocomplete="off"></div>
+          <div class="field"><label>vkey</label><input id="npcVkey" placeholder="服务端「客户端」列表里的 key" autocomplete="off"></div>
+          <div class="field"><label>连接方式</label>
+            <select id="npcType">
+              <option value="tcp">tcp</option>
+              <option value="udp">udp</option>
+              <option value="ws">ws</option>
+              <option value="wss">wss</option>
+              <option value="kcp">kcp</option>
+            </select>
+          </div>
+        </div>
+        <p class="desc" style="margin:0 0 10px;font-size:12.5px">服务端内网穿透端口默认 8024；服务端开了 TLS 就用 wss，走 UDP 加速用 kcp。</p>
+        <div class="et-actions">
+          <button class="btn primary" id="btnNpcCliSave" type="button">保存并启动</button>
+          <button class="btn" id="btnNpcCliRestart" type="button">重启</button>
+          <button class="btn danger" id="btnNpcCliStop" type="button">停止</button>
+        </div>
+        <p class="msg" id="npcMsg"></p>
+        <pre class="et-logs" id="npcLogs">加载中…</pre>
+      </div>
+    </div>
+
     <div id="npsPanel" hidden>
       <div class="card">
         <div class="toolbar">
@@ -561,7 +595,11 @@
     var et = name === 'et';
     var nps = name === 'nps';
     var backup = name === 'backup';
-    if (PAGE_HINTS[name]) $('pageHint').textContent = PAGE_HINTS[name];
+    if (nps && isClient) {
+      $('pageHint').textContent = '作为 NPS 客户端连接远端服务端：隧道在服务端配置，本机填服务端地址和 vkey 即可。';
+    } else if (PAGE_HINTS[name]) {
+      $('pageHint').textContent = PAGE_HINTS[name];
+    }
     $('tabSsl').classList.toggle('active', !ddns && !et && !nps && !backup);
     $('tabDdns').classList.toggle('active', ddns);
     $('tabEt').classList.toggle('active', et);
@@ -570,7 +608,8 @@
     $('sslPanel').hidden = ddns || et || nps || backup;
     $('ddnsPanel').hidden = !ddns;
     $('etPanel').hidden = !et;
-    $('npsPanel').hidden = !nps;
+    $('npsPanel').hidden = !(nps && !isClient);
+    $('npcPanel').hidden = !(nps && isClient);
     $('backupPanel').hidden = !backup;
     if (ddns && !ddnsLoaded) {
       loadDdns();
@@ -586,8 +625,18 @@
       }
     }
     if (nps) {
-      // 每次进入都拉一次；失败时保留可重试状态
-      loadNps(true);
+      if (isClient) {
+        loadNpc(!npcLoaded);
+        npcLoaded = true;
+        if (!npcTimer) {
+          npcTimer = setInterval(function () {
+            if (!document.hidden && !$('npcPanel').hidden) loadNpc(false);
+          }, 5000);
+        }
+      } else {
+        // 每次进入都拉一次；失败时保留可重试状态
+        loadNps(true);
+      }
     }
     if (backup && !backupLoaded) {
       loadBackup();
@@ -597,6 +646,7 @@
 
   var etLoaded = false;
   var etTimer = null;
+  var isClient = false;
 
   function fmtUptime(sec) {
     sec = Number(sec) || 0;
@@ -688,6 +738,83 @@
     }).catch(function (e) {
       $('etMsg').textContent = e.message;
     });
+  }
+
+  /* ---------- NPS 客户端（客户端版专用） ---------- */
+  var npcLoaded = false;
+  var npcTimer = null;
+
+  function renderNpc(data, populate) {
+    var st = (data && data.status) || {};
+    var cfg = (data && data.config) || {};
+    var verEl = $('npcVersion');
+    var ver = (data && data.version) || '';
+    if (verEl) {
+      if (ver) {
+        verEl.hidden = false;
+        verEl.textContent = ver;
+        verEl.title = '当前 npc 版本（npc -version 输出）';
+      } else {
+        verEl.hidden = true;
+      }
+    }
+    var extra = (data && data.exists === false) ? ' · <b class="off">镜像里没找到 npc</b>' : '';
+    if (st.running) {
+      $('npcStatus').innerHTML = '状态：<b>运行中</b> · pid ' + st.pid + ' · 已运行 ' + fmtUptime(st.uptime) + extra;
+    } else {
+      $('npcStatus').innerHTML = '状态：<b class="off">已停止</b>' + extra;
+    }
+    if (populate) {
+      $('npcServer').value = cfg.server || '';
+      $('npcVkey').value = cfg.vkey || '';
+      $('npcType').value = cfg.type || 'tcp';
+    }
+    var logs = (data && data.logs) || [];
+    var box = $('npcLogs');
+    box.textContent = logs.length ? logs.join('\n') : '暂无日志';
+    box.scrollTop = box.scrollHeight;
+  }
+
+  function loadNpc(populate) {
+    request('/npc').then(function (res) {
+      if (!res.ok) throw new Error((res.data && res.data.message) || '读取失败');
+      renderNpc(res.data, !!populate);
+    }).catch(function (e) { $('npcMsg').textContent = e.message; });
+  }
+
+  function npcForm() {
+    return {
+      server: $('npcServer').value.trim(),
+      vkey: $('npcVkey').value.trim(),
+      type: $('npcType').value
+    };
+  }
+
+  function npcSave() {
+    $('btnNpcCliSave').disabled = true;
+    request('/npc', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(npcForm())
+    }).then(function (res) {
+      if (!res.ok) throw new Error((res.data && res.data.message) || '保存失败');
+      renderNpc(res.data, false);
+      $('npcMsg').textContent = '已保存并启动';
+    }).catch(function (e) {
+      $('npcMsg').textContent = e.message;
+    }).then(function () { $('btnNpcCliSave').disabled = false; });
+  }
+
+  function npcAction(action) {
+    request('/npc/action', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: action })
+    }).then(function (res) {
+      if (!res.ok) throw new Error((res.data && res.data.message) || '操作失败');
+      renderNpc(res.data, false);
+      $('npcMsg').textContent = action === 'stop' ? '已停止' : '已重启';
+    }).catch(function (e) { $('npcMsg').textContent = e.message; });
   }
 
   var ddnsCache = [];
@@ -1631,7 +1758,10 @@
   function showMain(username, edition) {
     currentUser = username || 'admin';
     $('currentUser').textContent = currentUser;
-    $('editionBadge').hidden = edition !== 'server';
+    isClient = edition === 'client';
+    $('editionBadge').hidden = false;
+    $('editionBadge').textContent = isClient ? '客户端版' : '服务端版';
+    $('tabNps').textContent = isClient ? 'NPS 客户端' : 'NPS 内网穿透';
     $('loginView').hidden = true;
     $('mainView').hidden = false;
     switchTab('ddns');
@@ -1828,6 +1958,12 @@
   $('tabEt').onclick = function () { switchTab('et'); };
   $('tabNps').onclick = function () { switchTab('nps'); };
   $('tabBackup').onclick = function () { switchTab('backup'); };
+
+  /* NPS 客户端（客户端版） */
+  $('btnNpcCliRefresh').onclick = function () { loadNpc(false); };
+  $('btnNpcCliSave').onclick = npcSave;
+  $('btnNpcCliRestart').onclick = function () { npcAction('restart'); };
+  $('btnNpcCliStop').onclick = function () { npcAction('stop'); };
 
   /* NPS */
   $('btnNpsRefresh').onclick = function () { loadNps(false); };

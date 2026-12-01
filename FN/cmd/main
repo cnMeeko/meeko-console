@@ -1,0 +1,27 @@
+#!/bin/bash
+# 容器状态探测：docker-project 由飞牛应用中心管理，这里只负责回报运行状态
+
+CONTAINER="meeko-console-client"
+
+case $1 in
+start)
+    if docker start "$CONTAINER" >/dev/null 2>&1; then
+        exit 0
+    fi
+    exit 0
+    ;;
+stop)
+    docker stop "$CONTAINER" >/dev/null 2>&1 || true
+    exit 0
+    ;;
+status)
+    if docker inspect -f '{{.State.Running}}' "$CONTAINER" 2>/dev/null | grep -q true; then
+        exit 0
+    fi
+    echo "容器未运行" > "${TRIM_TEMP_LOGFILE}"
+    exit 3
+    ;;
+*)
+    exit 1
+    ;;
+esac

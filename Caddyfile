@@ -14,6 +14,8 @@
 	# Caddy 起不来（443 全挂）。改听高位端口后配置永远能加载，80 上的跳转
 	# 交给 nginx（见 /root/meeko-redirect-sync.sh，按面板域名自动同步）。
 	http_port 8980
+	# HTTPS 监听端口：装在飞牛 NAS 上时 fnOS 已占用 443，可用 MEEKO_HTTPS_PORT 改成 8443
+	https_port {$MEEKO_HTTPS_PORT:443}
 }
 
 # 控制台与 Caddy 在同一个容器内，直接走本机回环

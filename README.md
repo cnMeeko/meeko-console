@@ -362,6 +362,65 @@ chmod 644 /etc/cron.d/meeko-autoupdate
 
 ---
 
+## 📦 飞牛 fnOS 客户端版（FPK）
+
+仓库根目录 `FN/` 是飞牛 fnOS 的原生应用工程，打包产物是 `.fpk`。它和服务器版共用同一个镜像，但默认值面向 NAS 场景：面板 9443、HTTPS 站点 8443（飞牛自己占用 443）、七牛备份前缀 `ssl-console-client-backup/`、NPS 走客户端模式。
+
+### 安装
+
+1. 到 [Releases](https://github.com/cnMeeko/meeko-console/releases) 下载对应架构的包：`meeko-console-client_<版本>_x86.fpk` 或 `_arm.fpk`
+2. 飞牛「应用中心 → 手动安装」，上传后按向导装完
+3. 飞牛桌面会出现「Meeko 面板」图标，点开是窗口化的管理界面；也可以直接访问 `http://NAS_IP:9443`
+4. 默认账号 `admin / admin`，登录后立刻在「修改账号」里改掉
+
+装完的数据在飞牛共享目录 `<应用数据卷>/shares/meeko-console-client/` 下（`console-data` 存账号/域名/EasyTier/NPS/备份配置，`caddy` 存证书），升级和重装都会自动接回。
+
+### 端口与证书
+
+| 用途 | 端口 | 说明 |
+|---|---|---|
+| 面板 | 9443 | 飞牛桌面入口、手机浏览器都走这个 |
+| HTTPS 站点（反代域名） | 8443 | 由环境变量 `MEEKO_HTTPS_PORT` 控制，默认避开被 fnOS 占用的 443 |
+| EasyTier | 11010-11012 | 组网监听，UDP/TCP 都要放行 |
+| NPS 客户端 | 出站 | 不需要入站端口，主动连服务端 8024 |
+
+证书这块要说明清楚：Caddy 用 Let's Encrypt 的 **TLS-ALPN-01** 验证，Let's Encrypt 会固定连 `443`。飞牛的 nginx 已经占了 443，所以在 NAS 上直接签会被挡。三个可选做法：
+
+- 路由器上把 **外网 443 → NAS 的 8443** 做端口转发，再把域名 A 记录指向公网 IP，签证书就能通过（推荐，不用动飞牛自带的 web）
+- 或者用「已有证书上传 / 手动配置」的方式，把别处签好的证书放进来
+- 局域网内自用的话，不签公网证书、只在面板里配反代也完全能用
+
+### NPS 客户端
+
+客户端版没有内置 NPS 服务端，走的是 `npc`：
+
+1. 在远端 NPS 服务端的「客户端」页面新建一个客户端，拿到 `vkey`
+2. 面板 →「NPS 客户端」→ 填服务端地址（如 `1.2.3.4:8024`）+ `vkey` + 连接方式（默认 tcp，TLS 用 wss，UDP 加速用 kcp）
+3. 点「保存并启动」，下面的日志会显示连上与否；隧道本身在服务端的「TCP/UDP 隧道」里配
+
+### 备份前缀
+
+客户端版默认把七牛云备份放在 `ssl-console-client-backup/`，和服务端版的 `ssl-console-backup/` 分开。要改的话在面板「备份」页改前缀，或用环境变量 `BACKUP_PREFIX` 指定默认值。
+
+### 自己打包
+
+```bash
+# 下载 fnpack（Linux/macOS/Windows 都有）
+curl -fsSL -o fnpack https://static2.fnnas.com/fnpack/fnpack-1.3.3-linux-amd64 && chmod +x fnpack
+
+# 打 x86
+sed -i 's/^platform *=.*/platform              = x86/' FN/manifest
+./fnpack build --directory FN --nosign
+
+# 打 arm（fpk 只是压缩包 + manifest 里的 platform 字段，工具本身不用换架构）
+sed -i 's/^platform *=.*/platform              = arm/' FN/manifest
+./fnpack build --directory FN --nosign
+```
+
+`fnpack build` 不带证书时用 `--nosign`，产物可以手动安装（飞牛会提示未签名）。要正式分发就去飞牛开放平台申请开发者证书，然后 `fnpack cert import -key developer.key -crt developer.crt`，之后去掉 `--nosign` 即可。
+
+CI 里已经自动化：`.github/workflows/fnos-fpk.yml` 按 matrix 打 x86 / arm 两份，校验 manifest 的 `platform`，推 `v*` tag 时自动上传到 Release。
+
 ## 🩺 常见部署错误
 
 | 现象 | 原因 | 处理 |
