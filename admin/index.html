@@ -57,6 +57,7 @@
   .et-ver { display:inline-block; margin-left:8px; padding:1px 8px; border-radius:999px; background:#eef4ff; color:var(--primary); font-size:12px; font-weight:600; vertical-align:middle; letter-spacing:.2px; cursor:default; }
   .et-status b { color:var(--ok); }
   .et-status b.off { color:var(--bad); }
+  .et-status .etWarn { display:inline-block; margin-top:4px; font-size:12px; line-height:1.5; color:var(--warn, #b26a00); word-break:break-word; }
   .et-logs { margin:0; background:#0f172a; color:#cbd5e1; border-radius:8px; padding:12px; height:240px; overflow:auto; font-size:12px; line-height:1.5; white-space:pre-wrap; word-break:break-all; }
   .peer-row { display:flex; gap:8px; align-items:center; margin-bottom:8px; }
   .peer-row select { width:104px; flex:0 0 104px; }
@@ -795,7 +796,9 @@
       var extra = '';
       if (st.lastExit) extra += ' · 上次' + esc(st.lastExit);
       if (st.autoRestart) extra += ' · 正在自动重启';
-      $('etStatus').innerHTML = '状态：<b class="off">已停止</b>' + extra;
+      var line = '状态：<b class="off">已停止</b>' + extra;
+      if (st.blocker) line += '<br><span class="etWarn">' + esc(st.blocker) + '</span>';
+      $('etStatus').innerHTML = line;
     }
     if (populate) {
       $('etHostname').value = cfg.hostname || '';

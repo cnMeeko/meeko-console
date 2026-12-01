@@ -775,6 +775,8 @@ let etRestartTimer = null;
 let etRestartCount = 0;
 let etLastExit = '';
 let etPidFilePid = 0;
+let etBlockReason = '';
+const ET_RESTART_MAX = 6;
 const etPartial = { stdout: '', stderr: '' };
 
 // rpc 门户：固定回环，端口可能被上一次残留进程占着，必要时自动换一个
@@ -982,6 +984,8 @@ function etState() {
       rpcPortal: etRpcPortal,
       restarts: etRestartCount,
       lastExit: etLastExit,
+      blocker: etBlockReason,
+      listenPorts: etListenPorts(cfg),
       autoRestart: !etManualStop && !!cfg.enabled
     },
     logs: etLogs.slice(-200)
@@ -1097,6 +1101,22 @@ function etDropPidFile() {
   try { fs.unlinkSync(ET_PID_FILE); } catch (e) {}
 }
 
+function etProcCmd(pid) {
+  try {
+    return fs.readFileSync('/proc/' + String(pid) + '/cmdline', 'utf8').replace(/\0/g, ' ').trim();
+  } catch (e) { return ''; }
+}
+
+// 判断这条命令行是不是「我们这套面板拉起来的」easytier：
+// 没写 --rpc-portal（老版本/手工起的）或者写的正好是 15888-15895，都算我们的；
+// 明确指定了别的 rpc 门户的，视为另一个独立实例，不动它。
+function etIsOurCore(cmd) {
+  if (!/easytier-core/.test(cmd)) return false;
+  const m = cmd.match(/--rpc-portal[=\s]+([^\s]+)/);
+  if (!m) return true;
+  return /:1588[0-9]/.test(m[1]);
+}
+
 // 扫 /proc 找出「我们自己的」残留 easytier-core（老版本没有 pid 文件时只能靠这个）
 function etScanStrayPids() {
   if (process.platform !== 'linux') return [];
@@ -1107,16 +1127,109 @@ function etScanStrayPids() {
     if (!/^\d+$/.test(d)) return;
     const pid = Number(d);
     if (pid === process.pid) return;
-    let cmd = '';
-    try {
-      cmd = fs.readFileSync('/proc/' + d + '/cmdline', 'utf8').replace(/\0/g, ' ');
-    } catch (e) { return; }
-    if (!/easytier-core/.test(cmd)) return;
-    // 只认走我们这一套 rpc 门户（15888-15895）的实例，避免误杀别的程序
-    if (!/1588[0-9]/.test(cmd)) return;
-    found.push(pid);
+    if (etIsOurCore(etProcCmd(pid))) found.push(pid);
   });
   return found;
+}
+
+// 从监听配置里取出要占用的端口号（11010 / tcp://0.0.0.0:11010 / udp://:11010/11223 都认）
+function etListenPorts(cfg) {
+  if (cfg && cfg.noListener) return [];
+  const raw = String((cfg && cfg.listeners) || '11010');
+  const ports = [];
+  raw.split(/[,\s]+/).filter(Boolean).forEach(function (item) {
+    const re = /:(\d{2,5})/g;
+    let m;
+    while ((m = re.exec(item)) !== null) {
+      const p = Number(m[1]);
+      if (p > 0 && ports.indexOf(p) < 0) ports.push(p);
+    }
+  });
+  if (!ports.length) ports.push(11010);
+  return ports;
+}
+
+// 找出正在监听这些端口的进程：读 /proc/net/{tcp,tcp6,udp,udp6} 拿 inode，再到 /proc/*/fd 里对
+function etListenOwners(ports) {
+  if (process.platform !== 'linux') return [];
+  const wanted = ports.map(function (p) { return String(p); });
+  const inodes = {};
+  ['/proc/net/tcp', '/proc/net/tcp6', '/proc/net/udp', '/proc/net/udp6'].forEach(function (file) {
+    let text = '';
+    try { text = fs.readFileSync(file, 'utf8'); } catch (e) { return; }
+    text.split('\n').slice(1).forEach(function (line) {
+      const cols = line.trim().split(/\s+/);
+      if (cols.length < 10) return;
+      const local = cols[1] || '';
+      const seg = local.split(':');
+      if (seg.length < 2) return;
+      const port = parseInt(seg[1], 16);
+      if (!port || wanted.indexOf(String(port)) < 0) return;
+      // st 0A = LISTEN（tcp），udp 只认已经绑上的（07/0A）
+      const inode = cols[9];
+      if (inode && inode !== '0') inodes[inode] = true;
+    });
+  });
+  const keys = Object.keys(inodes);
+  if (!keys.length) return [];
+
+  const owners = [];
+  let dirs = [];
+  try { dirs = fs.readdirSync('/proc'); } catch (e) { return owners; }
+  dirs.forEach(function (d) {
+    if (!/^\d+$/.test(d)) return;
+    let fds = [];
+    try { fds = fs.readdirSync('/proc/' + d + '/fd'); } catch (e) { return; }
+    for (let i = 0; i < fds.length; i++) {
+      let link = '';
+      try { link = fs.readlinkSync('/proc/' + d + '/fd/' + fds[i]); } catch (e) { continue; }
+      const m = link.match(/^socket:\[(\d+)\]$/);
+      if (m && inodes[m[1]]) {
+        owners.push({ pid: Number(d), cmd: etProcCmd(d) });
+        return;
+      }
+    }
+  });
+  return owners;
+}
+
+// 端口被我们自己残留的内核占着就清掉；被别的程序占着（比如旧 Docker 版的 docker-proxy）就报出来，
+// 不再无脑重启——否则只会一直 bind 失败、日志刷「第 N 次重启」
+async function etFreeListenPorts(ports) {
+  const owners = etListenOwners(ports);
+  if (!owners.length) return [];
+  const ours = owners.filter(function (o) { return o.pid !== process.pid && etIsOurCore(o.cmd); });
+  const others = owners.filter(function (o) { return o.pid !== process.pid && !etIsOurCore(o.cmd); });
+
+  if (ours.length) {
+    etLog('[console] 监听端口被残留的 easytier-core 占用（pid '
+      + ours.map(function (o) { return o.pid; }).join(',') + '），先结束它');
+    etSignalPids(ours.map(function (o) { return o.pid; }), 'SIGTERM');
+    for (let i = 0; i < 30; i++) {
+      if (!ours.some(function (o) { return etPidAlive(o.pid); })) break;
+      await new Promise(function (r) { setTimeout(r, 100); });
+    }
+    const still = ours.filter(function (o) { return etPidAlive(o.pid); });
+    if (still.length) etSignalPids(still.map(function (o) { return o.pid; }), 'SIGKILL');
+    await new Promise(function (r) { setTimeout(r, 300); });
+  }
+
+  return others.map(function (o) {
+    const name = (o.cmd.split(' ')[0] || '').split('/').pop() || '未知进程';
+    return { pid: o.pid, name: name, cmd: o.cmd.slice(0, 200) };
+  });
+}
+
+function etBlockerText(blockers, ports) {
+  if (!blockers.length) return '';
+  const first = blockers[0];
+  let hint = '请先结束占用进程，或在「进阶参数」里把监听端口改掉';
+  if (/docker|containerd|podman/.test(first.cmd)) {
+    hint = '这是旧 Docker 版留下的端口转发进程，先执行 docker rm -f 旧容器（或 docker ps 找到 11010 的容器）再启动';
+  } else if (/nps|frp|nginx|caddy|haproxy/.test(first.cmd)) {
+    hint = '这条端口被别的服务占用，换个监听端口即可';
+  }
+  return '监听端口 ' + ports.join('/') + ' 已被 pid ' + first.pid + '（' + first.name + '）占用：' + hint;
 }
 
 function etSignalPids(pids, sig) {
@@ -1227,16 +1340,29 @@ function spawnEt(cfg) {
         + (alive ? '（运行 ' + alive + ' 秒）' : '（启动即退出）');
 
       // 跑满 60 秒算稳定，重新计数退避
-      if (alive >= 60) etRestartCount = 0;
+      if (alive >= 60) {
+        etRestartCount = 0;
+        etBlockReason = '';
+      }
 
       if (!etManualStop && readEtConfig().enabled) {
+        // 连续启动即失败到上限就不再空转，把原因留在面板上等人工处理
+        if (alive <= 1 && etRestartCount >= ET_RESTART_MAX) {
+          etBlockReason = (etBlockReason ? etBlockReason + '；' : '')
+            + '连续 ' + etRestartCount + ' 次启动即退出，已暂停自动重启，请查看日志后点「启动」重试';
+          etLog('[console] 已暂停自动重启：' + etBlockReason);
+          return;
+        }
         const delays = [3, 5, 10, 20, 30];
         const wait = (delays[Math.min(etRestartCount, delays.length - 1)]) * 1000;
         etRestartCount += 1;
         etLog('[console] ' + (wait / 1000) + ' 秒后自动重启（第 ' + etRestartCount + ' 次）');
         clearTimeout(etRestartTimer);
         etRestartTimer = setTimeout(function () {
-          startEt(readEtConfig()).catch(function (e) { etLog('[console] 重启失败: ' + e.message); });
+          startEt(readEtConfig()).catch(function (e) {
+            etLog('[console] 重启失败: ' + e.message);
+            etBlockReason = e.message;
+          });
         }, wait);
       }
     });
@@ -1275,6 +1401,18 @@ async function startEt(cfg) {
   // 先清残留，否则端口/rpc 被占着，新进程会「启动即退出」
   await etKillStale();
   await etEnsureRpcPortal();
+
+  // 监听端口如果被别的进程（典型是旧 Docker 版的 docker-proxy）占着，
+  // 直接报清楚原因，不要 spawn 出去让它 bind 失败再无限重启
+  const listenPorts = etListenPorts(cfg);
+  const blockers = await etFreeListenPorts(listenPorts);
+  if (blockers.length) {
+    etBlockReason = etBlockerText(blockers, listenPorts);
+    etLog('[console] ' + etBlockReason);
+    throw new Error(etBlockReason);
+  }
+  etBlockReason = '';
+
   etLogs = [];
   etPartial.stdout = '';
   etPartial.stderr = '';
