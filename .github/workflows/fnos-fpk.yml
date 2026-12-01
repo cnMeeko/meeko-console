@@ -71,7 +71,7 @@ jobs:
     name: 发布到 Release
     needs: fpk
     runs-on: ubuntu-24.04
-    if: startsWith(github.ref, 'refs/tags/') || inputs.publish != ''
+    if: startsWith(github.ref, 'refs/tags/') || (github.event_name == 'workflow_dispatch' && inputs.publish != '')
     steps:
       - uses: actions/checkout@v4
 
