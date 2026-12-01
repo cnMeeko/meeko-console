@@ -3,6 +3,7 @@
 // SSL 证书管理控制台独立后端（零依赖，仅使用 Node 内置模块）
 
 const http = require('http');
+const net = require('net');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
@@ -771,7 +772,14 @@ let etStartedAt = 0;
 let etLogs = [];
 let etManualStop = false;
 let etRestartTimer = null;
+let etRestartCount = 0;
+let etLastExit = '';
+let etPidFilePid = 0;
 const etPartial = { stdout: '', stderr: '' };
+
+// rpc 门户：固定回环，端口可能被上一次残留进程占着，必要时自动换一个
+let etRpcPortal = process.env.ET_RPC_PORTAL || '127.0.0.1:15888';
+const ET_PID_FILE = path.join(ET_DIR, 'core.pid');
 
 // 缓存 easytier-core 的内核版本，避免每次刷新状态都 fork 进程
 let etVersionCache = null;
@@ -894,7 +902,7 @@ function etArgs(cfg) {
     '--network-secret', cfg.networkSecret,
     '--private-mode', cfg.privateMode ? 'true' : 'false',
     // 固定 rpc 门户，面板用 easytier-cli 连它读已连接节点
-    '--rpc-portal', ET_RPC_PORTAL
+    '--rpc-portal', etRpcPortal
   ];
   if (cfg.ipv4) {
     args.push('--ipv4', cfg.ipv4);
@@ -970,7 +978,11 @@ function etState() {
       running: !!etProc,
       pid: etProc ? etProc.pid : 0,
       startedAt: etStartedAt || null,
-      uptime: etStartedAt ? Math.floor((Date.now() - etStartedAt) / 1000) : 0
+      uptime: etStartedAt ? Math.floor((Date.now() - etStartedAt) / 1000) : 0,
+      rpcPortal: etRpcPortal,
+      restarts: etRestartCount,
+      lastExit: etLastExit,
+      autoRestart: !etManualStop && !!cfg.enabled
     },
     logs: etLogs.slice(-200)
   };
@@ -979,10 +991,9 @@ function etState() {
 /* ---------------------- 已连接节点（easytier-cli） ---------------------- */
 
 const ET_CLI_BIN = process.env.ET_CLI_BIN || 'easytier-cli';
-const ET_RPC_PORTAL = process.env.ET_RPC_PORTAL || '127.0.0.1:15888';
 
 function etCli(args, timeout) {
-  const r = spawnSync(ET_CLI_BIN, args, { encoding: 'utf8', timeout: timeout || 5000 });
+  const r = spawnSync(ET_CLI_BIN, ['-p', etRpcPortal].concat(args), { encoding: 'utf8', timeout: timeout || 5000 });
   if (r && r.error) return { ok: false, error: String(r.error.message || r.error) };
   const out = String(r.stdout || '').trim();
   const errText = String(r.stderr || '').trim();
@@ -993,13 +1004,13 @@ function etCli(args, timeout) {
 function etPeers() {
   if (!etProc) return { available: true, peers: [], self: null, message: '节点未运行' };
 
-  const cli = etCli(['-p', ET_RPC_PORTAL, '-o', 'json', 'peer'], 5000);
+  const cli = etCli(['-o', 'json', 'peer'], 5000);
   if (!cli.ok) {
     return {
       available: false,
       peers: [],
       self: null,
-      message: '读取失败：' + cli.error + '（需要镜像/安装包里带 easytier-cli，且 rpc-portal 为 ' + ET_RPC_PORTAL + '）'
+      message: '读取失败：' + cli.error + '（需要镜像/安装包里带 easytier-cli，且 rpc-portal 为 ' + etRpcPortal + '）'
     };
   }
 
@@ -1036,7 +1047,7 @@ function etPeers() {
 
   // DHCP 模式下自机拿到的虚拟 IP 在 node 信息里
   let nodeInfo = null;
-  const node = etCli(['-p', ET_RPC_PORTAL, '-o', 'json', 'node'], 5000);
+  const node = etCli(['-o', 'json', 'node'], 5000);
   if (node.ok) {
     try {
       const n = JSON.parse(node.raw);
@@ -1061,6 +1072,114 @@ function etPeers() {
   };
 }
 
+/* ---------------------- easytier-core 进程生命周期 ---------------------- */
+
+function etReadPidFile() {
+  try {
+    const pid = Number(String(fs.readFileSync(ET_PID_FILE, 'utf8')).trim());
+    return pid > 0 ? pid : 0;
+  } catch (e) { return 0; }
+}
+
+function etPidAlive(pid) {
+  if (!pid) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (e) {
+    // EPERM 说明进程存在但没权限，仍算活着
+    return e && e.code === 'EPERM';
+  }
+}
+
+function etDropPidFile() {
+  etPidFilePid = 0;
+  try { fs.unlinkSync(ET_PID_FILE); } catch (e) {}
+}
+
+// 扫 /proc 找出「我们自己的」残留 easytier-core（老版本没有 pid 文件时只能靠这个）
+function etScanStrayPids() {
+  if (process.platform !== 'linux') return [];
+  const found = [];
+  let dirs = [];
+  try { dirs = fs.readdirSync('/proc'); } catch (e) { return found; }
+  dirs.forEach(function (d) {
+    if (!/^\d+$/.test(d)) return;
+    const pid = Number(d);
+    if (pid === process.pid) return;
+    let cmd = '';
+    try {
+      cmd = fs.readFileSync('/proc/' + d + '/cmdline', 'utf8').replace(/\0/g, ' ');
+    } catch (e) { return; }
+    if (!/easytier-core/.test(cmd)) return;
+    // 只认走我们这一套 rpc 门户（15888-15895）的实例，避免误杀别的程序
+    if (!/1588[0-9]/.test(cmd)) return;
+    found.push(pid);
+  });
+  return found;
+}
+
+function etSignalPids(pids, sig) {
+  pids.forEach(function (pid) {
+    try { process.kill(pid, sig); } catch (e) {}
+  });
+}
+
+// 结束上一次残留的 easytier-core（面板重启/升级后很常见）：
+// 不清理的话它会一直占着监听端口和 rpc 门户，新进程起来立刻 bind 失败退出，
+// 表现就是「EasyTier 一直自己停止」。
+async function etKillStale() {
+  let pid = etPidFilePid || etReadPidFile();
+  const strays = etScanStrayPids().filter(function (p) { return p !== pid; });
+  if (!etPidAlive(pid)) pid = 0;
+  if (!pid && !strays.length) { etDropPidFile(); return false; }
+
+  if (pid) etLog('[console] 发现残留的 easytier-core (pid ' + pid + ')，先结束它再启动新进程');
+  if (strays.length) etLog('[console] 发现残留的 easytier-core 进程：' + strays.join(',') + '，一并结束');
+
+  const all = (pid ? [pid] : []).concat(strays);
+  etSignalPids(all, 'SIGTERM');
+  for (let i = 0; i < 30; i++) {
+    if (!all.some(etPidAlive)) break;
+    await new Promise(function (r) { setTimeout(r, 100); });
+  }
+  const still = all.filter(etPidAlive);
+  if (still.length) {
+    etSignalPids(still, 'SIGKILL');
+    for (let i = 0; i < 20; i++) {
+      if (!still.some(etPidAlive)) break;
+      await new Promise(function (r) { setTimeout(r, 100); });
+    }
+  }
+  etDropPidFile();
+  return true;
+}
+
+function etPortFree(portal) {
+  return new Promise(function (resolve) {
+    const hp = String(portal).split(':');
+    const srv = net.createServer();
+    srv.once('error', function () { resolve(false); });
+    srv.once('listening', function () { srv.close(function () { resolve(true); }); });
+    srv.listen(Number(hp[1]), hp[0] || '127.0.0.1');
+  });
+}
+
+// rpc 门户被别的进程占着时，从 15888 往后再挑一个能绑的端口，保证内核仍能起来
+async function etEnsureRpcPortal() {
+  const hp = String(etRpcPortal).split(':');
+  const base = Number(hp[1]) || 15888;
+  for (let i = 0; i < 8; i++) {
+    const cand = (hp[0] || '127.0.0.1') + ':' + (base + i);
+    if (await etPortFree(cand)) {
+      if (cand !== etRpcPortal) etLog('[console] rpc 门户 ' + etRpcPortal + ' 被占用，改用 ' + cand);
+      etRpcPortal = cand;
+      return cand;
+    }
+  }
+  return etRpcPortal;
+}
+
 function spawnEt(cfg) {
   return new Promise(function (resolve, reject) {
     const proc = spawn(ET_BIN, etArgs(cfg), { stdio: ['ignore', 'pipe', 'pipe'] });
@@ -1077,6 +1196,12 @@ function spawnEt(cfg) {
 
     proc.once('spawn', function () {
       etStartedAt = Date.now();
+      etLastExit = '';
+      etPidFilePid = proc.pid;
+      try {
+        fs.mkdirSync(ET_DIR, { recursive: true });
+        fs.writeFileSync(ET_PID_FILE, String(proc.pid));
+      } catch (e) {}
       etLog('[console] 已启动 easytier-core (pid ' + proc.pid + ')');
       resolve();
     });
@@ -1095,12 +1220,24 @@ function spawnEt(cfg) {
         etProc = null;
         etStartedAt = 0;
       }
-      etLog('[console] easytier-core 退出 code=' + code + ' signal=' + (signal || ''));
+      if (etPidFilePid === proc.pid) etDropPidFile();
+      const alive = etStartedAt ? Math.floor((Date.now() - etStartedAt) / 1000) : 0;
+      etLog('[console] easytier-core 退出 code=' + code + ' signal=' + (signal || '') + '，运行 ' + alive + ' 秒');
+      etLastExit = '退出 code=' + code + (signal ? ' signal=' + signal : '')
+        + (alive ? '（运行 ' + alive + ' 秒）' : '（启动即退出）');
+
+      // 跑满 60 秒算稳定，重新计数退避
+      if (alive >= 60) etRestartCount = 0;
+
       if (!etManualStop && readEtConfig().enabled) {
+        const delays = [3, 5, 10, 20, 30];
+        const wait = (delays[Math.min(etRestartCount, delays.length - 1)]) * 1000;
+        etRestartCount += 1;
+        etLog('[console] ' + (wait / 1000) + ' 秒后自动重启（第 ' + etRestartCount + ' 次）');
         clearTimeout(etRestartTimer);
         etRestartTimer = setTimeout(function () {
           startEt(readEtConfig()).catch(function (e) { etLog('[console] 重启失败: ' + e.message); });
-        }, 5000);
+        }, wait);
       }
     });
   });
@@ -1108,21 +1245,36 @@ function spawnEt(cfg) {
 
 async function stopEt() {
   clearTimeout(etRestartTimer);
-  const proc = etProc;
-  if (!proc) return;
   etManualStop = true;
-  await new Promise(function (resolve) {
-    proc.once('exit', function () { resolve(); });
-    proc.kill('SIGTERM');
-    setTimeout(function () { if (etProc === proc) proc.kill('SIGKILL'); }, 4000);
-  });
-  etManualStop = false;
+  const proc = etProc;
+  try {
+    if (proc) {
+      await new Promise(function (resolve) {
+        const done = function () { resolve(); };
+        proc.once('exit', done);
+        proc.kill('SIGTERM');
+        setTimeout(function () {
+          if (etProc === proc) proc.kill('SIGKILL');
+          resolve();
+        }, 4000);
+      });
+    }
+    // 无论有没有句柄，都把 pid 文件里的残留进程清掉
+    await etKillStale();
+  } finally {
+    etManualStop = false;
+  }
+  etRestartCount = 0;
   etLog('[console] easytier-core 已停止');
 }
 
 async function startEt(cfg) {
+  clearTimeout(etRestartTimer);
   if (etProc) await stopEt();
   if (!cfg.networkName || !cfg.networkSecret) throw new Error('请填写网络名称和网络密码');
+  // 先清残留，否则端口/rpc 被占着，新进程会「启动即退出」
+  await etKillStale();
+  await etEnsureRpcPortal();
   etLogs = [];
   etPartial.stdout = '';
   etPartial.stderr = '';
@@ -1160,6 +1312,9 @@ if (etBoot.enabled) {
   setTimeout(function () {
     startEt(etBoot).catch(function (e) { etLog('[console] EasyTier 启动失败: ' + e.message); });
   }, 1200);
+} else {
+  // 没开自动启动时，顺手清掉上次残留的内核，免得它占着端口
+  setTimeout(function () { etKillStale().catch(function () {}); }, 800);
 }
 
 // 容器启动后开始 DDNS 定时检查

@@ -12,10 +12,14 @@ CADDYPID="$DATA/run/caddy.pid"
 LOG="$DATA/logs/meeko.log"
 
 # 飞牛各版本对 $TRIM_APPDEST 的指向不一致，按候选路径逐个探测，取第一个真正带 node 的目录
+# 安装包里 node / caddy 以 .xz 形式存放（体积小一半），首次启动前解出来，所以两种形态都算有效
+has_node() {
+    [ -x "$1/bin/node" ] || [ -f "$1/bin/node.xz" ]
+}
 try_root() {
     for c in "${TRIM_APPDEST:-}" "$SELF_DIR/../target" "$SELF_DIR/.." "/var/apps/$APPNAME/target" "/var/apps/$APPNAME"; do
         [ -n "$c" ] || continue
-        if [ -x "$c/bin/node" ] && [ -f "$c/runner.sh" ]; then
+        if has_node "$c" && [ -f "$c/runner.sh" ]; then
             echo "$c"
             return 0
         fi
@@ -27,6 +31,32 @@ ROOT=$(try_root)
 if [ -z "$ROOT" ]; then
     ROOT="$SELF_DIR/.."
 fi
+
+# 解压包里以 .xz 存放的运行时二进制（node / caddy）。
+# 解压工具优先 xz / unxz / xzcat，其次 busybox，都没有时把原因写进日志，不静默失败。
+unpack_bins() {
+    dir="$1"
+    [ -d "$dir" ] || return 0
+    for x in "$dir"/*.xz; do
+        [ -f "$x" ] || continue
+        out="${x%.xz}"
+        [ -x "$out" ] && continue
+        if command -v xz >/dev/null 2>&1; then
+            xz -dc "$x" > "$out.tmp" 2>/dev/null || { rm -f "$out.tmp"; continue; }
+        elif command -v xzcat >/dev/null 2>&1; then
+            xzcat "$x" > "$out.tmp" 2>/dev/null || { rm -f "$out.tmp"; continue; }
+        elif command -v busybox >/dev/null 2>&1 && busybox --list 2>/dev/null | grep -qx xzcat; then
+            busybox xzcat "$x" > "$out.tmp" 2>/dev/null || { rm -f "$out.tmp"; continue; }
+        else
+            msg="解压失败：系统缺少 xz 工具，无法展开 $x"
+            echo "$msg" >> "$LOG" 2>/dev/null
+            echo "$msg" > "${TRIM_TEMP_LOGFILE:-/dev/null}" 2>/dev/null
+            continue
+        fi
+        mv "$out.tmp" "$out" && chmod +x "$out"
+        echo "[main] 已解压 $(basename "$out")" >> "$LOG" 2>/dev/null
+    done
+}
 
 is_running() {
     [ -f "$PIDFILE" ] || return 1
@@ -48,6 +78,9 @@ do_start() {
         return 0
     fi
     mkdir -p "$DATA/run" "$DATA/logs"
+
+    # 首次启动 / 升级后，先把 .xz 里的 node、caddy 解出来
+    unpack_bins "$ROOT/bin"
 
     NODE=$(find_node)
     if [ -z "$NODE" ]; then
@@ -102,6 +135,10 @@ do_stop() {
     fi
     # 兜底：清理可能残留的子进程
     pkill -f "$ROOT/server/server.js" 2>/dev/null
+    # easytier-core / npc 是面板的子进程，面板被杀时它们会残留并占住监听端口，
+    # 不清理的话下次启动会「启动即退出」，看起来就是 EasyTier 自己停了
+    pkill -f "$ROOT/bin/easytier-core" 2>/dev/null
+    pkill -f "$ROOT/bin/npc" 2>/dev/null
     pkill -f "$ROOT/bin/caddy run" 2>/dev/null
     pkill -f "shares/${TRIM_APPNAME:-$APPNAME}/Caddyfile" 2>/dev/null
     return 0

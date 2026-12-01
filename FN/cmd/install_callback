@@ -6,7 +6,7 @@ SELF_DIR=$(cd "$(dirname "$0")" 2>/dev/null && pwd)
 try_root() {
     for c in "${TRIM_APPDEST:-}" "$SELF_DIR/../target" "$SELF_DIR/.." "/var/apps/$APPNAME/target" "/var/apps/$APPNAME"; do
         [ -n "$c" ] || continue
-        if [ -x "$c/bin/node" ] && [ -f "$c/runner.sh" ]; then
+        if { [ -x "$c/bin/node" ] || [ -f "$c/bin/node.xz" ]; } && [ -f "$c/runner.sh" ]; then
             echo "$c"
             return 0
         fi
@@ -15,6 +15,30 @@ try_root() {
 }
 ROOT=$(try_root); [ -n "$ROOT" ] || ROOT="${TRIM_APPDEST:-$SELF_DIR/..}"
 SHARE="/var/apps/${TRIM_APPNAME:-$APPNAME}/shares/${TRIM_APPNAME:-$APPNAME}"
+
+# 包里的 node / caddy 是 .xz（省一半体积），安装完就解出来，首次启动不用等
+unpack_bins() {
+    dir="$1"
+    [ -d "$dir" ] || return 0
+    for x in "$dir"/*.xz; do
+        [ -f "$x" ] || continue
+        out="${x%.xz}"
+        [ -x "$out" ] && continue
+        if command -v xz >/dev/null 2>&1; then
+            xz -dc "$x" > "$out.tmp" 2>/dev/null || { rm -f "$out.tmp"; continue; }
+        elif command -v xzcat >/dev/null 2>&1; then
+            xzcat "$x" > "$out.tmp" 2>/dev/null || { rm -f "$out.tmp"; continue; }
+        elif command -v busybox >/dev/null 2>&1 && busybox --list 2>/dev/null | grep -qx xzcat; then
+            busybox xzcat "$x" > "$out.tmp" 2>/dev/null || { rm -f "$out.tmp"; continue; }
+        else
+            echo "解压失败：系统缺少 xz 工具，无法展开 $x" > "${TRIM_TEMP_LOGFILE:-/dev/null}"
+            continue
+        fi
+        mv "$out.tmp" "$out" && chmod +x "$out"
+        echo "已解压 $(basename "$out")" >> "${TRIM_TEMP_LOGFILE:-/dev/null}"
+    done
+}
+unpack_bins "$ROOT/bin"
 
 mkdir -p "$SHARE/console-data" "$SHARE/caddy" "$SHARE/caddy-config" "$SHARE/run" "$SHARE/logs"
 [ -f "$SHARE/domains.caddy" ] || printf '# 由 SSL 证书管理控制台自动生成，请勿手工修改\n' > "$SHARE/domains.caddy"

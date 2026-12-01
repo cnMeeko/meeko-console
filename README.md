@@ -249,6 +249,13 @@ tcp://0.0.0.0:8080/10.126.126.1:80
 
 点「保存并启动」即可。
 
+**为什么以前会「自己停止」**：面板把 `easytier-core` 当子进程跑，面板被升级/重启时子进程可能残留，继续占着 11010 与 rpc 门户 15888；新进程起来 bind 失败立刻退出，表现就是一直「已停止」。0.3.25 起：
+
+- 启动前先按 pid 文件（`console-data/easytier/core.pid`）清掉残留进程，Linux 上再扫 `/proc` 兜底找出走同一 rpc 门户的旧 `easytier-core`
+- rpc 门户被别的进程占着时，自动从 15888 往后挑一个能绑的端口
+- 内核意外退出按 3/5/10/20/30 秒退避自动重启，跑满 60 秒重置计数；面板会显示「已停止 · 上次退出 code=… · 正在自动重启」
+- 飞牛的 `cmd/main stop`、`upgrade_init`、`uninstall_init` 都会连带清掉 `easytier-core` 与 `npc`，不再留下占端口的孤儿进程
+
 ### NPS 内网穿透
 
 「NPS 内网穿透」标签页分三块：
@@ -410,6 +417,10 @@ chmod 644 /etc/cron.d/meeko-autoupdate
 4. 默认账号 `admin / admin`，登录后立刻在「修改账号」里改掉
 
 数据在飞牛共享目录 `meeko-console-client/` 下：`console-data`（账号/域名/EasyTier/NPS/备份配置）、`caddy`（证书与 Caddy 数据）、`domains.caddy`（反代片段）、`logs`。升级、重装都会自动接回。
+
+### 包体积与首次解压
+
+包内 `node` 与 `caddy` 以 `.xz` 存放（`bin/node.xz`、`bin/caddy.xz`），安装包里不含这两个未压缩的 120MB / 51MB 大文件，所以 fpk 从 76MB 降到约 54MB。安装完成时 `cmd/install_callback` 会就地展开成 `bin/node`、`bin/caddy` 并加执行权限；如果安装阶段没跑到，`cmd/main start` 和 `runner.sh` 启动前还会再兜底解压一次。解压需要系统的 `xz`（飞牛自带的 Debian 基础环境里都有，缺失时退到 `xzcat` / `busybox xzcat`，仍不可用会把原因写进安装日志和 `logs/meeko.log`）。
 
 ### 加到 FnDepot / Moo 应用源
 

@@ -789,9 +789,13 @@
       }
     }
     if (st.running) {
-      $('etStatus').innerHTML = '状态：<b>运行中</b> · pid ' + st.pid + ' · 已运行 ' + fmtUptime(st.uptime);
+      $('etStatus').innerHTML = '状态：<b>运行中</b> · pid ' + st.pid + ' · 已运行 ' + fmtUptime(st.uptime)
+        + (st.restarts ? (' · 已自动重启 ' + st.restarts + ' 次') : '');
     } else {
-      $('etStatus').innerHTML = '状态：<b class="off">已停止</b>';
+      var extra = '';
+      if (st.lastExit) extra += ' · 上次' + esc(st.lastExit);
+      if (st.autoRestart) extra += ' · 正在自动重启';
+      $('etStatus').innerHTML = '状态：<b class="off">已停止</b>' + extra;
     }
     if (populate) {
       $('etHostname').value = cfg.hostname || '';

@@ -44,6 +44,31 @@ export ET_RPC_PORTAL=127.0.0.1:15888
 
 CADDY_LOG="$DATA_ROOT/logs/caddy.log"
 
+# 包里 node / caddy 以 .xz 存放（省一半体积），这里兜底再解一次，
+# 正常情况 cmd/main 启动前已经解压好了
+unpack_bins() {
+    dir="$1"
+    [ -d "$dir" ] || return 0
+    for x in "$dir"/*.xz; do
+        [ -f "$x" ] || continue
+        out="${x%.xz}"
+        [ -x "$out" ] && continue
+        if command -v xz >/dev/null 2>&1; then
+            xz -dc "$x" > "$out.tmp" 2>/dev/null || { rm -f "$out.tmp"; continue; }
+        elif command -v xzcat >/dev/null 2>&1; then
+            xzcat "$x" > "$out.tmp" 2>/dev/null || { rm -f "$out.tmp"; continue; }
+        elif command -v busybox >/dev/null 2>&1 && busybox --list 2>/dev/null | grep -qx xzcat; then
+            busybox xzcat "$x" > "$out.tmp" 2>/dev/null || { rm -f "$out.tmp"; continue; }
+        else
+            echo "[runner] 解压失败：系统缺少 xz 工具，无法展开 $x" >> "$CADDY_LOG" 2>&1
+            continue
+        fi
+        mv "$out.tmp" "$out" && chmod +x "$out"
+        echo "[runner] 已解压 $(basename "$out")" >> "$CADDY_LOG" 2>&1
+    done
+}
+unpack_bins "$APP_ROOT/bin"
+
 # node 定位：优先应用内置，其次系统自带的 node（部分情况下内置二进制不可执行）
 if [ -x "$APP_ROOT/bin/node" ]; then
   NODE="$APP_ROOT/bin/node"

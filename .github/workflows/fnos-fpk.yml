@@ -118,6 +118,30 @@ jobs:
             echo "$desc" | grep -q "${{ matrix.expect_file }}"
           done
 
+      - name: 精简二进制（strip + xz）
+        run: |
+          set -euo pipefail
+          BIN=build-fpk/app/bin
+          # arm 包在 x86 runner 上构建，尽量用交叉 strip（没有就跳过，不影响打包）
+          STRIP_BIN=strip
+          if [ "${{ matrix.arch }}" = "arm" ] && command -v aarch64-linux-gnu-strip >/dev/null 2>&1; then
+            STRIP_BIN=aarch64-linux-gnu-strip
+          fi
+          echo "strip 工具：$STRIP_BIN"
+          # 去掉符号表：node -12MB、npc -1MB；静态 Rust 二进制（easytier）本身没有可去的段
+          for f in node caddy npc easytier-core easytier-cli; do
+            "$STRIP_BIN" --strip-all "$BIN/$f" 2>/dev/null || true
+          done
+          # node / caddy 体积占包的 80%，压成 .xz 后安装时再展开：
+          # node 42MB→25MB、caddy 17.7MB→12.8MB（gzip 值），整包从 76MB 降到 ~54MB
+          for f in node caddy; do
+            xz -9 -T0 -c "$BIN/$f" > "$BIN/$f.xz"
+            rm -f "$BIN/$f"
+            ls -l "$BIN/$f.xz"
+          done
+          chmod +x "$BIN"/*
+          ls -lh "$BIN"
+
       - name: 写入版本与目标架构
         run: |
           set -euo pipefail
@@ -150,9 +174,11 @@ jobs:
           grep -q "app.tgz" /tmp/fpklist.txt
           tar -xzf "$IPK" -O app.tgz > /tmp/app.tgz
           tar -tzf /tmp/app.tgz > /tmp/applist.txt
-          grep -q "bin/node" /tmp/applist.txt
-          grep -q "bin/caddy" /tmp/applist.txt
+          # node / caddy 以 .xz 形式进包，其余二进制保持可直接执行
+          grep -q "bin/node.xz" /tmp/applist.txt
+          grep -q "bin/caddy.xz" /tmp/applist.txt
           grep -q "bin/easytier-core" /tmp/applist.txt
+          grep -q "bin/easytier-cli" /tmp/applist.txt
           grep -q "bin/npc" /tmp/applist.txt
 
       - uses: actions/upload-artifact@v4
