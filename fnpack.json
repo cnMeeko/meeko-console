@@ -111,6 +111,23 @@
               "size": 72136216
             }
           }
+        },
+        "0.3.25": {
+          "changelog": "EasyTier 会自己停止：根因是 easytier-core 作为面板子进程，在面板重启、升级、停止时残留下来，继续占着监听端口（默认 11010）和 rpc 门户 15888；新起的进程 bind 失败立刻退出，面板就一直显示「已停止」。\n启动前先按 console-data/easytier/core.pid 结束残留进程，Linux 上再扫 /proc 兜底清理走同一 rpc 门户的旧内核\nrpc 门户被占用时自动换到 15889-15895 里能绑的端口\n内核异常退出后按 3/5/10/20/30 秒退避自动重启，运行满 60 秒重置计数\n面板状态显示「上次退出 code=… / 正在自动重启」；飞牛 cmd/main stop、upgrade_init、uninstall_init 连带清理 easytier-core 与 npc\n飞牛安装包精简：node（120MB）与 caddy（51MB）在包内改存为 .xz，其余二进制去掉符号表。构建后再 strip，fpk 从 76MB 降到约 54MB（约 -30%）。安装回调、cmd/main start、runner.sh 三级兜底自动解压；解压工具缺失时退化到 xzcat / busybox xzcat，仍不可用会把原因写进安装日志与应用日志，不会静默失败。",
+          "updated_at": "2026-12-02T00:18:24+08:00",
+          "os_min_version": "0.9.0",
+          "packages": {
+            "x86": {
+              "download_url": "https://github.com/cnMeeko/meeko-console/releases/download/v0.3.25/meeko-console-client_0.3.25_x86.fpk",
+              "sha256": "b3616e75671849af649a6a167554b7878c641dab8a2913e3a7253457e3d3e41b",
+              "size": 53485476
+            },
+            "arm": {
+              "download_url": "https://github.com/cnMeeko/meeko-console/releases/download/v0.3.25/meeko-console-client_0.3.25_arm.fpk",
+              "sha256": "d77a0068c9c712fdba2164cadb2aae1abd2bfe43b9d45ca7db9b25cec941a1a0",
+              "size": 49937783
+            }
+          }
         }
       }
     }
