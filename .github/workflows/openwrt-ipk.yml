@@ -70,12 +70,17 @@ jobs:
           VERSION="${{ steps.ver.outputs.version }}"
           SUFFIX="${{ matrix.suffix }}"
           IPK="dist/meeko-console_${VERSION}_${SUFFIX}.ipk"
-          ar t "$IPK" | grep -q debian-binary
-          ar t "$IPK" | grep -q control.tar.gz
-          tar -tzf build-ipk/control.tar.gz | grep -q "control"
+          # 先落盘再 grep，避免 tar/ar 因 SIGPIPE 被判失败
+          ar t "$IPK" > /tmp/arlist.txt
+          cat /tmp/arlist.txt
+          grep -q "debian-binary" /tmp/arlist.txt
+          grep -q "control.tar.gz" /tmp/arlist.txt
+          tar -tzf build-ipk/control.tar.gz > /tmp/ctl.txt
+          grep -q "control" /tmp/ctl.txt
           tar -xzf build-ipk/control.tar.gz -O ./control | grep -E "^(Package|Version|Architecture):"
-          tar -tzf build-ipk/data.tar.gz | grep -q "etc/init.d/meeko-console"
-          tar -tzf build-ipk/data.tar.gz | grep -q "etc/meeko-console/meeko.env"
+          tar -tzf build-ipk/data.tar.gz > /tmp/datalist.txt
+          grep -q "etc/init.d/meeko-console" /tmp/datalist.txt
+          grep -q "etc/meeko-console/meeko.env" /tmp/datalist.txt
 
       - uses: actions/upload-artifact@v4
         with:

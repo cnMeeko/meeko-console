@@ -132,14 +132,21 @@ jobs:
           mkdir -p dist
           mv meeko-console-client.fpk "dist/meeko-console-client_${{ steps.ver.outputs.version }}_${{ matrix.arch }}.fpk"
           ls -lh dist
-          tar -xzf "dist/meeko-console-client_${{ steps.ver.outputs.version }}_${{ matrix.arch }}.fpk" -O manifest | tee /tmp/manifest.txt
+          IPK="dist/meeko-console-client_${{ steps.ver.outputs.version }}_${{ matrix.arch }}.fpk"
+          # 先落盘再 grep：直接管传给 grep -q 会让 tar 收到 SIGPIPE，pipefail 下会被判失败
+          tar -xzf "$IPK" -O manifest > /tmp/manifest.txt
+          cat /tmp/manifest.txt
           grep -q "platform *= *${{ matrix.arch }}" /tmp/manifest.txt
           grep -q "version *= *${{ steps.ver.outputs.version }}" /tmp/manifest.txt
           # 二进制必须真的进包了
-          tar -tzf "dist/meeko-console-client_${{ steps.ver.outputs.version }}_${{ matrix.arch }}.fpk" | grep -E "app\.tgz" >/dev/null
-          tar -xzf "dist/meeko-console-client_${{ steps.ver.outputs.version }}_${{ matrix.arch }}.fpk" -O app.tgz > /tmp/app.tgz
-          tar -tzf /tmp/app.tgz | grep -q "bin/node"
-          tar -tzf /tmp/app.tgz | grep -q "bin/caddy"
+          tar -tzf "$IPK" > /tmp/fpklist.txt
+          grep -q "app.tgz" /tmp/fpklist.txt
+          tar -xzf "$IPK" -O app.tgz > /tmp/app.tgz
+          tar -tzf /tmp/app.tgz > /tmp/applist.txt
+          grep -q "bin/node" /tmp/applist.txt
+          grep -q "bin/caddy" /tmp/applist.txt
+          grep -q "bin/easytier-core" /tmp/applist.txt
+          grep -q "bin/npc" /tmp/applist.txt
 
       - uses: actions/upload-artifact@v4
         with:

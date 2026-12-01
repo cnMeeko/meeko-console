@@ -1,0 +1,103 @@
+#!/bin/sh /etc/rc.common
+# Meeko 面板（OpenWrt / iStoreOS）：用 Docker 容器跑控制台
+# 原生二进制版仅支持飞牛 fnOS；OpenWrt 上走容器，避免依赖 glibc
+
+START=99
+STOP=10
+
+PROG=/etc/meeko-console
+ENVFILE=$PROG/meeko.env
+LOG_TAG=meeko
+
+load_env() {
+    IMAGE=ghcr.io/cnmeeko/meeko-console:latest
+    CONTAINER=meeko-console
+    DATA_ROOT=$PROG/data
+    PANEL_PORT=9443
+    MEEKO_HTTPS_PORT=8443
+    BACKUP_PREFIX=ssl-console-client-backup/
+    EXTRA_ARGS=
+    [ -f "$ENVFILE" ] && . "$ENVFILE"
+}
+
+wait_docker() {
+    n=0
+    while [ $n -lt 30 ]; do
+        docker info >/dev/null 2>&1 && return 0
+        if [ $n -eq 5 ]; then
+            /etc/init.d/dockerd start >/dev/null 2>&1 || true
+        fi
+        n=$((n + 1))
+        sleep 2
+    done
+    return 1
+}
+
+start() {
+    load_env
+    if ! command -v docker >/dev/null 2>&1; then
+        logger -t $LOG_TAG "未安装 docker，请先在 iStoreOS 应用商店安装 Docker（或 opkg install docker dockerd）"
+        return 1
+    fi
+    if ! wait_docker; then
+        logger -t $LOG_TAG "Docker 守护进程未就绪，暂时无法启动面板"
+        return 1
+    fi
+
+    if docker inspect "$CONTAINER" >/dev/null 2>&1; then
+        docker start "$CONTAINER" >/dev/null 2>&1
+        return 0
+    fi
+
+    mkdir -p "$DATA_ROOT/console-data" "$DATA_ROOT/caddy"
+    [ -f "$DATA_ROOT/domains.caddy" ] || echo "# 由 SSL 证书管理控制台自动生成，请勿手工修改" > "$DATA_ROOT/domains.caddy"
+
+    DEV_ARGS=
+    [ -e /dev/net/tun ] && DEV_ARGS="--device /dev/net/tun"
+
+    docker run -d --name "$CONTAINER" --restart unless-stopped \
+        --network host \
+        --cap-add NET_ADMIN --cap-add NET_RAW \
+        $DEV_ARGS $EXTRA_ARGS \
+        -e TZ=Asia/Shanghai \
+        -e MEEKO_EDITION=client \
+        -e BACKUP_PREFIX="$BACKUP_PREFIX" \
+        -e MEEKO_HTTPS_PORT="$MEEKO_HTTPS_PORT" \
+        -e PORT=9600 -e HOST=127.0.0.1 \
+        -e DATA_DIR=/console-data \
+        -e CADDY_DATA=/data \
+        -e CADDY_SNIPPET=/etc/caddy/domains.caddy \
+        -v "$DATA_ROOT/console-data":/console-data \
+        -v "$DATA_ROOT/caddy":/data \
+        -v "$DATA_ROOT/domains.caddy":/etc/caddy/domains.caddy \
+        "$IMAGE" >/dev/null 2>&1
+
+    if docker inspect -f "{{.State.Running}}" "$CONTAINER" 2>/dev/null | grep -q true; then
+        logger -t $LOG_TAG "Meeko 面板已启动，管理页 http://本机IP:${PANEL_PORT}"
+        return 0
+    fi
+    logger -t $LOG_TAG "Meeko 面板启动失败，查看 docker logs $CONTAINER"
+    return 1
+}
+
+stop() {
+    load_env
+    command -v docker >/dev/null 2>&1 || return 0
+    docker stop "$CONTAINER" >/dev/null 2>&1 || true
+    return 0
+}
+
+status() {
+    load_env
+    if command -v docker >/dev/null 2>&1 && docker inspect -f "{{.State.Running}}" "$CONTAINER" 2>/dev/null | grep -q true; then
+        echo "running"
+        return 0
+    fi
+    echo "stopped"
+    return 1
+}
+
+restart() {
+    stop
+    start
+}
