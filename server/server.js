@@ -736,8 +736,28 @@ const ET_DEFAULTS = {
   networkSecret: '',
   ipv4: '',
   listeners: '11010',
-  peers: '',
-  privateMode: true
+  peers: [],
+  proxyNetworks: '',
+  exitNodes: '',
+  portForward: [],
+  socks5: '',
+  mtu: '',
+  compression: 'none',
+  defaultProtocol: '',
+  privateMode: true,
+  noTun: false,
+  disableP2p: false,
+  latencyFirst: false,
+  multiThread: false,
+  quicProxy: false,
+  kcpProxy: false,
+  disableEncryption: false,
+  disableIpv6: false,
+  disableUpnp: false,
+  proxyForwardBySystem: false,
+  noListener: false,
+  enableExitNode: false,
+  acceptDns: false
 };
 
 let etProc = null;
@@ -775,7 +795,11 @@ function etLog(line) {
 function readEtConfig() {
   try {
     const raw = JSON.parse(fs.readFileSync(ET_CONFIG_FILE, 'utf8'));
-    return Object.assign({}, ET_DEFAULTS, raw);
+    const cfg = Object.assign({}, ET_DEFAULTS, raw);
+    // 兼容旧配置：peers / portForward 曾经是逗号分隔字符串
+    cfg.peers = etList(cfg.peers);
+    cfg.portForward = etList(cfg.portForward, /\n/);
+    return cfg;
   } catch (e) {
     return Object.assign({}, ET_DEFAULTS);
   }
@@ -787,45 +811,140 @@ function writeEtConfig(cfg) {
   try { fs.chmodSync(ET_CONFIG_FILE, 0o600); } catch (e) {}
 }
 
+function etList(value, sep) {
+  // 兼容数组与旧版逗号/空格分隔字符串
+  if (Array.isArray(value)) {
+    return value.map(function (v) { return String(v == null ? '' : v).trim(); }).filter(Boolean);
+  }
+  return String(value == null ? '' : value).split(sep || /[,\s]+/).map(function (v) { return v.trim(); }).filter(Boolean);
+}
+
+function etBool(value, dflt) {
+  if (value === undefined || value === null || value === '') return !!dflt;
+  if (typeof value === 'boolean') return value;
+  if (typeof value === 'number') return value !== 0;
+  const s = String(value).trim().toLowerCase();
+  return !(s === 'false' || s === '0' || s === 'off' || s === 'no');
+}
+
 function normalizeEt(body) {
   return {
     hostname: String(body.hostname || '').trim().slice(0, 64),
     networkName: String(body.networkName || '').trim().slice(0, 64),
     networkSecret: String(body.networkSecret || '').trim().slice(0, 128),
     ipv4: String(body.ipv4 || '').trim(),
-    listeners: String(body.listeners || '11010').trim(),
-    peers: String(body.peers || '').trim(),
-    privateMode: !!body.privateMode
+    listeners: etList(body.listeners === undefined ? '11010' : body.listeners).join(','),
+    // 初始节点：支持数组或字符串，逐条保留
+    peers: etList(body.peers).slice(0, 32),
+    proxyNetworks: String(body.proxyNetworks || '').trim(),
+    exitNodes: etList(body.exitNodes).join(','),
+    portForward: etList(body.portForward, /\n/).slice(0, 32),
+    socks5: String(body.socks5 || '').trim(),
+    mtu: String(body.mtu || '').trim(),
+    compression: ['none', 'zstd'].indexOf(String(body.compression || '').trim()) >= 0 ? String(body.compression).trim() : 'none',
+    defaultProtocol: String(body.defaultProtocol || '').trim(),
+    privateMode: etBool(body.privateMode, true),
+    noTun: etBool(body.noTun, false),
+    disableP2p: etBool(body.disableP2p, false),
+    latencyFirst: etBool(body.latencyFirst, false),
+    multiThread: etBool(body.multiThread, false),
+    quicProxy: etBool(body.quicProxy, false),
+    kcpProxy: etBool(body.kcpProxy, false),
+    disableEncryption: etBool(body.disableEncryption, false),
+    disableIpv6: etBool(body.disableIpv6, false),
+    disableUpnp: etBool(body.disableUpnp, false),
+    proxyForwardBySystem: etBool(body.proxyForwardBySystem, false),
+    noListener: etBool(body.noListener, false),
+    enableExitNode: etBool(body.enableExitNode, false),
+    acceptDns: etBool(body.acceptDns, false)
   };
 }
+
+const ET_TOKEN = /^[a-zA-Z0-9:+._\-\/\[\]@%]+$/;
 
 function validateEt(cfg) {
   if (!cfg.networkName) return '请填写网络名称';
   if (!cfg.networkSecret) return '请填写网络密码';
   if (cfg.ipv4 && !/^(\d{1,3}\.){3}\d{1,3}(\/\d{1,2})?$/.test(cfg.ipv4)) return '虚拟 IP 格式不正确';
-  const token = /^[a-zA-Z0-9:+._\-\/\[\]]+$/;
   const listeners = String(cfg.listeners).split(/[,\s]+/).filter(Boolean);
-  if (listeners.length === 0) return '请填写监听地址';
-  if (listeners.some(function (v) { return !token.test(v); })) return '监听地址格式不正确';
-  const peers = String(cfg.peers || '').split(/[,\s]+/).filter(Boolean);
-  if (peers.some(function (v) { return !token.test(v); })) return '对端地址格式不正确';
+  if (!cfg.noListener && listeners.length === 0) return '请填写监听地址（或勾选“不监听端口”）';
+  if (listeners.some(function (v) { return !ET_TOKEN.test(v); })) return '监听地址格式不正确';
+  if ((cfg.peers || []).some(function (v) { return !ET_TOKEN.test(v); })) return '初始节点地址格式不正确';
+  if (cfg.proxyNetworks && !/^[0-9a-zA-Z.:\/\->]+$/.test(cfg.proxyNetworks)) return '子网代理格式不正确，例如 192.168.1.0/24';
+  if (cfg.exitNodes && String(cfg.exitNodes).split(',').some(function (v) { return !ET_TOKEN.test(v); })) return '出口节点地址格式不正确';
+  const badPf = (cfg.portForward || []).filter(function (v) {
+    return !/^(tcp|udp):\/\/[^\/]+\/[^\s]+$/i.test(v);
+  });
+  if (badPf.length) return '端口转发格式不正确：' + badPf[0] + '（示例 udp://0.0.0.0:12345/10.126.126.1:23456）';
+  if (cfg.socks5 && !/^\d{1,5}$/.test(cfg.socks5)) return 'SOCKS5 端口必须是数字';
+  if (cfg.mtu && !/^\d{3,5}$/.test(cfg.mtu)) return 'MTU 必须是数字（如 1380）';
   return '';
 }
 
 function etArgs(cfg) {
   const args = [
-    '--hostname', cfg.hostname || 'easytier-server',
+    '--hostname', cfg.hostname || 'meeko-console',
     '--network-name', cfg.networkName,
     '--network-secret', cfg.networkSecret,
     '--private-mode', cfg.privateMode ? 'true' : 'false'
   ];
   if (cfg.ipv4) args.push('--ipv4', cfg.ipv4);
-  String(cfg.listeners || '11010').split(/[,\s]+/).filter(Boolean).forEach(function (v) {
-    args.push('-l', v);
+
+  const listeners = String(cfg.listeners || '').split(/[,\s]+/).filter(Boolean);
+  if (cfg.noListener) {
+    args.push('--no-listener');
+  } else if (listeners.length) {
+    args.push('--listeners');
+    listeners.forEach(function (v) { args.push(v); });
+  }
+
+  const peers = (cfg.peers || []).filter(Boolean).map(function (v) {
+    // easytier-core 要求带协议前缀，纯 host:port 会被当成相对 URL 解析失败
+    return /^[a-zA-Z]+:\/\//.test(v) ? v : (cfg.defaultProtocol || 'tcp') + '://' + v.replace(/^[a-zA-Z]+:/, '');
   });
-  String(cfg.peers || '').split(/[,\s]+/).filter(Boolean).forEach(function (v) {
-    args.push('-p', v);
+  if (peers.length) {
+    args.push('--peers');
+    peers.forEach(function (v) { args.push(v); });
+  }
+
+  if (cfg.proxyNetworks) args.push('--proxy-networks', cfg.proxyNetworks);
+
+  const exitNodes = String(cfg.exitNodes || '').split(',').filter(Boolean);
+  if (exitNodes.length) {
+    args.push('--exit-nodes');
+    exitNodes.forEach(function (v) { args.push(v); });
+  }
+
+  const portForward = (cfg.portForward || []).filter(Boolean);
+  if (portForward.length) {
+    args.push('--port-forward');
+    portForward.forEach(function (v) { args.push(v); });
+  }
+
+  if (cfg.socks5) args.push('--socks5', cfg.socks5);
+  if (cfg.mtu) args.push('--mtu', cfg.mtu);
+  if (cfg.compression && cfg.compression !== 'none') args.push('--compression', cfg.compression);
+  if (cfg.defaultProtocol) args.push('--default-protocol', cfg.defaultProtocol);
+
+  // 功能开关：显式传 true/false，避免不同版本的默认值差异
+  const toggles = [
+    ['noTun', '--no-tun'],
+    ['disableP2p', '--disable-p2p'],
+    ['latencyFirst', '--latency-first'],
+    ['multiThread', '--multi-thread'],
+    ['quicProxy', '--enable-quic-proxy'],
+    ['kcpProxy', '--enable-kcp-proxy'],
+    ['disableEncryption', '--disable-encryption'],
+    ['disableIpv6', '--disable-ipv6'],
+    ['disableUpnp', '--disable-upnp'],
+    ['proxyForwardBySystem', '--proxy-forward-by-system'],
+    ['enableExitNode', '--enable-exit-node'],
+    ['acceptDns', '--accept-dns']
+  ];
+  toggles.forEach(function (item) {
+    if (cfg[item[0]]) args.push(item[1], 'true');
   });
+
   return args;
 }
 

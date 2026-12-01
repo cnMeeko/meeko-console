@@ -58,7 +58,32 @@
   .et-status b { color:var(--ok); }
   .et-status b.off { color:var(--bad); }
   .et-logs { margin:0; background:#0f172a; color:#cbd5e1; border-radius:8px; padding:12px; height:240px; overflow:auto; font-size:12px; line-height:1.5; white-space:pre-wrap; word-break:break-all; }
-  @media (max-width:640px) { .et-grid { grid-template-columns:1fr; } }
+  .peer-row { display:flex; gap:8px; align-items:center; margin-bottom:8px; }
+  .peer-row select { width:104px; flex:0 0 104px; }
+  .peer-row input { flex:1 1 auto; min-width:0; }
+  .peer-del { flex:0 0 auto; width:34px; height:34px; border:1px solid var(--line); background:#fff; border-radius:8px; color:#b91c1c; font-size:16px; cursor:pointer; line-height:1; }
+  .peer-del:hover { background:#fef2f2; border-color:#fecaca; }
+  .peers-actions { display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin-top:2px; }
+  .peers-actions .hint { font-size:12px; color:#94a3b8; }
+  .btn.small { padding:6px 10px; font-size:13px; }
+  .adv { margin:6px 0 12px; border:1px solid var(--line); border-radius:10px; background:#fbfdff; }
+  .adv > summary { cursor:pointer; padding:11px 14px; font-size:14px; font-weight:600; color:#0f172a; list-style:none; display:flex; align-items:center; gap:8px; }
+  .adv > summary::-webkit-details-marker { display:none; }
+  .adv > summary::before { content:"▸"; color:var(--primary); font-size:13px; transition:transform .15s; }
+  .adv[open] > summary::before { transform:rotate(90deg); }
+  .adv > summary::after { content:"功能开关 · 端口转发 · 进阶参数"; margin-left:auto; font-size:12px; font-weight:400; color:#94a3b8; }
+  .adv-body { padding:0 14px 14px; border-top:1px solid var(--line); }
+  .adv-sub { margin:14px 0 8px; font-size:13px; font-weight:600; color:#334155; }
+  .adv-toggles { display:grid; grid-template-columns:1fr 1fr; gap:8px 14px; }
+  .adv-toggles label { display:flex; align-items:flex-start; gap:8px; font-size:13px; color:#475569; line-height:1.45; padding:7px 10px; border:1px solid var(--line); border-radius:8px; background:#fff; cursor:pointer; }
+  .adv-toggles label:hover { border-color:#c7d2fe; background:#f8faff; }
+  .adv-toggles label.on { border-color:#93c5fd; background:#eff6ff; }
+  .adv-toggles input[type=checkbox] { width:auto; height:auto; margin:2px 0 0; flex:0 0 auto; }
+  .adv-toggles .adv-text { flex:1 1 auto; min-width:0; }
+  .adv-toggles small { display:block; color:#94a3b8; font-size:11.5px; font-weight:400; margin-top:2px; line-height:1.4; }
+  .adv textarea { width:100%; min-height:78px; resize:vertical; font-family:inherit; font-size:13px; padding:9px 10px; border:1px solid var(--line); border-radius:8px; }
+  .adv .hint { font-size:12px; color:#94a3b8; margin-top:4px; }
+  @media (max-width:640px) { .et-grid { grid-template-columns:1fr; } .adv-toggles { grid-template-columns:1fr; } .adv > summary::after { content:""; } .peer-row select { flex:0 0 84px; width:84px; } }
   .toolbar { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:14px; flex-wrap:wrap; }
   .btn { border:0; border-radius:8px; padding:9px 16px; font-size:14px; cursor:pointer; background:#eef4ff; color:var(--primary); }
   .btn.primary { background:var(--primary); color:#fff; }
@@ -226,13 +251,61 @@
           <div class="field"><label>网络密码</label><input id="etSecret" type="password" placeholder="网络密钥" autocomplete="new-password"></div>
           <div class="field"><label>虚拟 IP（可选）</label><input id="etIpv4" placeholder="如 10.0.0.1，留空仅转发" autocomplete="off"></div>
           <div class="field"><label>监听地址</label><input id="etListeners" value="11010" autocomplete="off"></div>
-          <div class="field"><label>对端节点（可选）</label><input id="etPeers" placeholder="如 tcp://1.2.3.4:11010" autocomplete="off"></div>
         </div>
+
         <div class="field">
-          <label style="display:flex;align-items:center;gap:6px;font-size:13px;color:#475569">
-            <input type="checkbox" id="etPrivate" style="width:auto;height:auto"> 私有模式（仅同一网络可连接）
-          </label>
+          <label>初始节点（可添加多个）</label>
+          <div id="etPeers"></div>
+          <div class="peers-actions">
+            <button class="btn small" id="btnEtAddPeer" type="button">＋ 添加初始节点</button>
+            <span class="hint">格式：<b>1.2.3.4:11010</b> 或 <b>tcp://peer.example.com:11010</b>；协议选「自动」时按 tcp 连接</span>
+          </div>
         </div>
+
+        <details class="adv" id="etAdv">
+          <summary>高级设置</summary>
+          <div class="adv-body">
+            <p class="adv-sub">功能开关</p>
+            <div class="adv-toggles" id="etToggles">
+              <label data-et-toggle><input type="checkbox" id="etPrivate"><span class="adv-text">私有模式<small>只允许同一网络密钥的节点接入</small></span></label>
+              <label data-et-toggle><input type="checkbox" id="etNoTun"><span class="adv-text">不创建 TUN 设备<small>仅转发 / 只走子网代理与端口转发</small></span></label>
+              <label data-et-toggle><input type="checkbox" id="etDisableP2p"><span class="adv-text">禁用 P2P<small>强制走中继，适合无法打洞的网络</small></span></label>
+              <label data-et-toggle><input type="checkbox" id="etLatencyFirst"><span class="adv-text">延迟优先<small>优先走最低延迟路径而不是最短跳数</small></span></label>
+              <label data-et-toggle><input type="checkbox" id="etMultiThread"><span class="adv-text">多线程运行时<small>多核转发，吞吐更高</small></span></label>
+              <label data-et-toggle><input type="checkbox" id="etQuicProxy"><span class="adv-text">QUIC 代理 TCP<small>丢包网络下提升吞吐，需两端都开</small></span></label>
+              <label data-et-toggle><input type="checkbox" id="etKcpProxy"><span class="adv-text">KCP 代理 TCP<small>UDP 丢包严重时更稳</small></span></label>
+              <label data-et-toggle><input type="checkbox" id="etDisableEncryption"><span class="adv-text">关闭加密<small>两端必须一致，省 CPU，不建议公网</small></span></label>
+              <label data-et-toggle><input type="checkbox" id="etDisableIpv6"><span class="adv-text">不使用 IPv6<small>只跑纯 IPv4 网络</small></span></label>
+              <label data-et-toggle><input type="checkbox" id="etDisableUpnp"><span class="adv-text">禁用 UPnP 自动映射<small>路由器不支持或不想自动开端口</small></span></label>
+              <label data-et-toggle><input type="checkbox" id="etProxyFwdSys"><span class="adv-text">子网代理走系统内核<small>用内核转发替代内置 NAT</small></span></label>
+              <label data-et-toggle><input type="checkbox" id="etNoListener"><span class="adv-text">不监听端口<small>只主动连初始节点，不接别人连入</small></span></label>
+              <label data-et-toggle><input type="checkbox" id="etEnableExitNode"><span class="adv-text">允许作为出口节点<small>其他节点可把全部流量走本机</small></span></label>
+              <label data-et-toggle><input type="checkbox" id="etAcceptDns"><span class="adv-text">魔法 DNS<small>可用 hostname.et.net 访问节点，会改系统 DNS</small></span></label>
+            </div>
+
+            <p class="adv-sub">端口转发</p>
+            <div class="field">
+              <label style="display:flex;align-items:center;gap:6px;font-size:13px;color:#475569">
+                <input type="checkbox" id="etPfEnable" style="width:auto;height:auto"> 启用端口转发（把本机端口映射到虚拟网络里的地址）
+              </label>
+              <div id="etPfBox" hidden>
+                <textarea id="etPortForward" placeholder="每行一条，例如&#10;udp://0.0.0.0:12345/10.126.126.1:23456&#10;tcp://0.0.0.0:8080/10.126.126.1:80"></textarea>
+                <div class="hint">格式：<b>协议://监听地址:端口/目标虚拟地址:端口</b>，一行一条，可多条。</div>
+              </div>
+            </div>
+
+            <p class="adv-sub">进阶参数</p>
+            <div class="et-grid">
+              <div class="field"><label>子网代理（导出本机网段）</label><input id="etProxyNetworks" placeholder="如 192.168.1.0/24" autocomplete="off"></div>
+              <div class="field"><label>出口节点（虚拟 IP）</label><input id="etExitNodes" placeholder="如 10.0.0.1，多个用逗号" autocomplete="off"></div>
+              <div class="field"><label>SOCKS5 端口（可选）</label><input id="etSocks5" placeholder="如 1080，留空不启用" autocomplete="off"></div>
+              <div class="field"><label>MTU（可选）</label><input id="etMtu" placeholder="如 1380，留空用默认" autocomplete="off"></div>
+              <div class="field"><label>压缩</label><select id="etCompression"><option value="none">不压缩</option><option value="zstd">zstd</option></select></div>
+              <div class="field"><label>连节点默认协议</label><select id="etDefaultProtocol"><option value="">自动</option><option value="tcp">tcp</option><option value="udp">udp</option><option value="ws">ws</option><option value="wss">wss</option><option value="quic">quic</option><option value="wg">wg</option></select></div>
+            </div>
+          </div>
+        </details>
+
         <div class="et-actions">
           <button class="btn primary" id="btnEtSave" type="button">保存并启动</button>
           <button class="btn" id="btnEtRestart" type="button">重启</button>
@@ -596,7 +669,7 @@
   var PAGE_HINTS = {
     ddns: '让域名自动指向服务器当前公网地址：保存后立即更新一次，之后按设定的间隔自动检查。',
     ssl: '证书由服务器上的 Caddy 自动向 Let\'s Encrypt 申请并续期（90 天）。添加或修改域名后自动生效。',
-    et: '内置 EasyTier 服务端，控制台内即可配置主机名、网络名、密码、虚拟 IP 与监听端口。',
+    et: '内置 EasyTier 节点：配置网络名与密码，在「初始节点」里可添加多个服务端地址（协议可选 tcp/udp/ws/wss/quic/wg）；高级设置里用复选框开关 P2P、TUN、加密、QUIC/KCP 代理等，并支持端口转发。',
     nps: '内置 NPS 服务端：客户端用 vkey 连上桥接端口后，把内网 TCP / UDP 服务映射到服务器。',
     backup: '支持本地导入 / 导出配置，以及七牛云 Kodo 对象存储备份；NPS 的客户端与隧道数据一并备份。'
   };
@@ -698,8 +771,31 @@
       $('etSecret').value = cfg.networkSecret || '';
       $('etIpv4').value = cfg.ipv4 || '';
       $('etListeners').value = cfg.listeners || '11010';
-      $('etPeers').value = cfg.peers || '';
-      $('etPrivate').checked = cfg.privateMode !== false;
+      renderEtPeers(cfg.peers);
+      var toggleMap = {
+        etPrivate: 'privateMode', etNoTun: 'noTun', etDisableP2p: 'disableP2p',
+        etLatencyFirst: 'latencyFirst', etMultiThread: 'multiThread', etQuicProxy: 'quicProxy',
+        etKcpProxy: 'kcpProxy', etDisableEncryption: 'disableEncryption', etDisableIpv6: 'disableIpv6',
+        etDisableUpnp: 'disableUpnp', etProxyFwdSys: 'proxyForwardBySystem', etNoListener: 'noListener',
+        etEnableExitNode: 'enableExitNode', etAcceptDns: 'acceptDns'
+      };
+      Object.keys(toggleMap).forEach(function (id) {
+        var key = toggleMap[id];
+        var dflt = cfg[key];
+        if (key === 'privateMode') dflt = cfg.privateMode !== false;
+        $(id).checked = !!dflt;
+        syncToggleStyle(id);
+      });
+      $('etProxyNetworks').value = cfg.proxyNetworks || '';
+      $('etExitNodes').value = cfg.exitNodes || '';
+      $('etSocks5').value = cfg.socks5 || '';
+      $('etMtu').value = cfg.mtu || '';
+      $('etCompression').value = cfg.compression || 'none';
+      $('etDefaultProtocol').value = cfg.defaultProtocol || '';
+      var pf = toList(cfg.portForward);
+      $('etPortForward').value = pf.join('\n');
+      $('etPfEnable').checked = pf.length > 0;
+      $('etPfBox').hidden = !$('etPfEnable').checked;
     }
     var logs = (data && data.logs) || [];
     var box = $('etLogs');
@@ -714,6 +810,88 @@
     }).catch(function (e) { $('etMsg').textContent = e.message; });
   }
 
+  var ET_PROTOS = ['', 'tcp', 'udp', 'ws', 'wss', 'quic', 'wg', 'ring', 'faketcp'];
+
+  function toList(v) {
+    if (Array.isArray(v)) return v.map(function (x) { return String(x || '').trim(); }).filter(Boolean);
+    return String(v || '').split(/[,\n]+/).map(function (x) { return x.trim(); }).filter(Boolean);
+  }
+
+  function syncToggleStyle(id) {
+    var input = $(id);
+    if (!input) return;
+    var label = input.closest ? input.closest('label') : null;
+    if (label) label.classList.toggle('on', !!input.checked);
+  }
+
+  function addEtPeerRow(value) {
+    var raw = String(value || '').trim();
+    var proto = '';
+    var m = raw.match(/^([a-zA-Z]+):\/\//);
+    if (m) {
+      proto = m[1];
+      raw = raw.slice(m[0].length);
+    } else {
+      m = raw.match(/^([a-zA-Z]+):(?!\d)/);
+      if (m) { proto = m[1]; raw = raw.slice(m[0].length); }
+    }
+    if (ET_PROTOS.indexOf(proto.toLowerCase()) < 0) proto = '';
+
+    var row = document.createElement('div');
+    row.className = 'peer-row';
+
+    var sel = document.createElement('select');
+    ET_PROTOS.forEach(function (p) {
+      var o = document.createElement('option');
+      o.value = p;
+      o.textContent = p ? p.toUpperCase() : '自动';
+      sel.appendChild(o);
+    });
+    sel.value = proto.toLowerCase();
+
+    var inp = document.createElement('input');
+    inp.type = 'text';
+    inp.autocomplete = 'off';
+    inp.placeholder = '如 1.2.3.4:11010 或 peer.example.com:11010';
+    inp.value = raw;
+
+    var del = document.createElement('button');
+    del.type = 'button';
+    del.className = 'peer-del';
+    del.title = '删除这个节点';
+    del.textContent = '×';
+    del.onclick = function () { row.remove(); };
+
+    row.appendChild(sel);
+    row.appendChild(inp);
+    row.appendChild(del);
+    $('etPeers').appendChild(row);
+    return row;
+  }
+
+  function renderEtPeers(peers) {
+    var box = $('etPeers');
+    box.innerHTML = '';
+    var list = toList(peers);
+    if (!list.length) {
+      addEtPeerRow('');
+    } else {
+      list.forEach(addEtPeerRow);
+    }
+  }
+
+  function collectEtPeers() {
+    var out = [];
+    Array.prototype.forEach.call($('etPeers').querySelectorAll('.peer-row'), function (row) {
+      var addr = row.querySelector('input').value.trim();
+      if (!addr) return;
+      var proto = row.querySelector('select').value;
+      addr = addr.replace(/^[a-zA-Z]+:\/\//, '');
+      out.push(proto ? proto + '://' + addr : addr);
+    });
+    return out;
+  }
+
   function etForm() {
     return {
       hostname: $('etHostname').value.trim(),
@@ -721,8 +899,28 @@
       networkSecret: $('etSecret').value,
       ipv4: $('etIpv4').value.trim(),
       listeners: $('etListeners').value.trim(),
-      peers: $('etPeers').value.trim(),
-      privateMode: $('etPrivate').checked
+      peers: collectEtPeers(),
+      proxyNetworks: $('etProxyNetworks').value.trim(),
+      exitNodes: $('etExitNodes').value.trim(),
+      portForward: $('etPfEnable').checked ? $('etPortForward').value.split('\n') : [],
+      socks5: $('etSocks5').value.trim(),
+      mtu: $('etMtu').value.trim(),
+      compression: $('etCompression').value,
+      defaultProtocol: $('etDefaultProtocol').value,
+      privateMode: $('etPrivate').checked,
+      noTun: $('etNoTun').checked,
+      disableP2p: $('etDisableP2p').checked,
+      latencyFirst: $('etLatencyFirst').checked,
+      multiThread: $('etMultiThread').checked,
+      quicProxy: $('etQuicProxy').checked,
+      kcpProxy: $('etKcpProxy').checked,
+      disableEncryption: $('etDisableEncryption').checked,
+      disableIpv6: $('etDisableIpv6').checked,
+      disableUpnp: $('etDisableUpnp').checked,
+      proxyForwardBySystem: $('etProxyFwdSys').checked,
+      noListener: $('etNoListener').checked,
+      enableExitNode: $('etEnableExitNode').checked,
+      acceptDns: $('etAcceptDns').checked
     };
   }
 
@@ -2085,6 +2283,11 @@
     }
   };
   $('btnEtRefresh').onclick = function () { loadEt(false); };
+  $('btnEtAddPeer').onclick = function () { addEtPeerRow(''); };
+  $('etPfEnable').onchange = function () { $('etPfBox').hidden = !this.checked; };
+  $('etToggles').addEventListener('change', function (e) {
+    if (e.target && e.target.type === 'checkbox') syncToggleStyle(e.target.id);
+  });
   $('btnEtSave').onclick = etSave;
   $('btnEtRestart').onclick = function () { etAction('restart'); };
   $('btnEtStop').onclick = function () { etAction('stop'); };
