@@ -6,7 +6,7 @@
     "distributor": "cnMeeko",
     "generated_by": "fnos-fpk workflow (gen-source-index.py)",
     "description": "Meeko 面板的飞牛原生安装包源（x86 / arm），由 GitHub Action 自动构建与更新。",
-    "updated_at": "2026-12-01T22:40:09+08:00"
+    "updated_at": "2026-12-01T23:10:54+08:00"
   },
   "apps": {
     "meeko-console-client": {
@@ -48,6 +48,25 @@
               "size_mb": 66.48
             }
           }
+        },
+        "0.3.22": {
+          "updated_at": "2026-12-01T23:10:54+08:00",
+          "changelog": "EasyTier 初始节点改为可添加多个：原来的单行输入换成动态列表，每行独立选协议（自动 / tcp / udp / ws / wss / quic / wg / ring / faketcp）并填地址，可随时增删。只填 1.2.3.4:11010 时自动按 tcp 补协议前缀——easytier-core 本身要求带 scheme，裸 host:port 会被当成相对 URL 解析失败。\nEasyTier 高级设置（可折叠），功能开关全部用复选框：私有模式、不创建 TUN、禁用 P2P、延迟优先、多线程、QUIC 代理、KCP 代理、关闭加密、不使用 IPv6、禁用 UPnP、子网代理走系统内核、不监听端口、允许作为出口节点、魔法 DNS。\n端口转发：勾选后按行填 协议://监听地址:端口/目标虚拟地址:端口（对应 --port-forward，支持多条），面板侧做格式校验。\n进阶参数：子网代理 --proxy-networks、出口节点 --exit-nodes、SOCKS5 --socks5、MTU --mtu、压缩 --compression、连节点默认协议 --default-protocol。\n旧配置向后兼容：之前存成逗号分隔字符串的 peers 会自动迁移成列表。\n上述参数已用 easytier-core v2.6.4 实际跑过一遍（含 --port-forward 与全部开关），参数全部被接受，无未知参数报错。",
+          "os_min_version": "0.9.0",
+          "packages": {
+            "x86": {
+              "download_url": "https://github.com/cnMeeko/meeko-console/releases/download/v0.3.22/meeko-console-client_0.3.22_x86.fpk",
+              "sha256": "7fca112953ba74275d9bc441906e1d6846b9ffe6572e13a21afca59f1c7b4fe8",
+              "size": 73781035,
+              "size_mb": 70.36
+            },
+            "arm": {
+              "download_url": "https://github.com/cnMeeko/meeko-console/releases/download/v0.3.22/meeko-console-client_0.3.22_arm.fpk",
+              "sha256": "334ea564deb50d184e53b516a3e83a255126a452d15b1187a191d0050de41171",
+              "size": 69718421,
+              "size_mb": 66.49
+            }
+          }
         }
       },
       "display_name": "Meeko 面板",
@@ -69,11 +88,11 @@
       "preview_urls": [],
       "download_count": 0,
       "first_release_at": "2026-12-01T22:29:48+08:00",
-      "updated_at": "2026-12-01T22:40:09+08:00",
-      "version": "0.3.21",
-      "download_url": "https://github.com/cnMeeko/meeko-console/releases/download/v0.3.21/meeko-console-client_0.3.21_x86.fpk",
-      "sha256": "091991d0fcd34cb6a61a946dee34c07343e3d23dd7518be5e162039406b99860",
-      "size": 73774020,
+      "updated_at": "2026-12-01T23:10:54+08:00",
+      "version": "0.3.22",
+      "download_url": "https://github.com/cnMeeko/meeko-console/releases/download/v0.3.22/meeko-console-client_0.3.22_x86.fpk",
+      "sha256": "7fca112953ba74275d9bc441906e1d6846b9ffe6572e13a21afca59f1c7b4fe8",
+      "size": 73781035,
       "size_mb": 70.36,
       "service_port": "9443"
     }
