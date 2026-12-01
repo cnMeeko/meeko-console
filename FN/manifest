@@ -1,5 +1,5 @@
 appname               = meeko-console-client
-version               = 0.3.18
+version               = 0.3.19
 display_name          = Meeko 面板
 desc                  = SSL 证书 + DDNS + EasyTier 组网 + NPS 客户端 + 备份还原一体化控制台（飞牛客户端版）
 platform              = x86
