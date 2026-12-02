@@ -383,6 +383,23 @@
               "size": 49957344
             }
           }
+        },
+        "0.3.43": {
+          "changelog": "新增 .apk 包（OpenWrt 25.x / apk-tools 3，内核 6.6.144 这类系统）：scripts/make-apk.sh 打未签名 apk v2 包，CI 同时出 meeko-console-<ver>-{x86,arm}.apk。\n安装方式：apk add --allow-untrusted ./meeko-console-0.3.43-x86.apk。\n老系统（opkg / iStoreOS 24.10 及以前）继续用 .ipk。",
+          "updated_at": "2026-12-02T14:56:32+08:00",
+          "os_min_version": "0.9.0",
+          "packages": {
+            "x86": {
+              "download_url": "https://github.com/cnMeeko/meeko-console/releases/download/v0.3.43/meeko-console-client_0.3.43_x86.fpk",
+              "sha256": "4551cf519bcc89a78af3ac30042f5cb73a0488495a64abdc0f4624002a8bd092",
+              "size": 53502929
+            },
+            "arm": {
+              "download_url": "https://github.com/cnMeeko/meeko-console/releases/download/v0.3.43/meeko-console-client_0.3.43_arm.fpk",
+              "sha256": "f803e9162d782d72a9a02d867052bf4db42ccc6ea549cd1c4919ce10f864c7ce",
+              "size": 49957371
+            }
+          }
         }
       }
     }
