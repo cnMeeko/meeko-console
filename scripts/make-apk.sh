@@ -27,5 +27,5 @@ license = MIT
 EOF
 mkdir -p "$OUT"
 ENTRIES=$(cd build-apk && ls -A)
-tar --owner=0 --group=0 --numeric-owner -czf "$OUT/meeko-console-${VER}-${SUFFIX}.apk" -C build-apk $ENTRIES
-ls -l "$OUT/meeko-console-${VER}-${SUFFIX}.apk"
+tar --owner=0 --group=0 --numeric-owner -czf "$OUT/meeko-console_${VER}_OWRT${SUFFIX}.apk" -C build-apk $ENTRIES
+ls -l "$OUT/meeko-console_${VER}_OWRT${SUFFIX}.apk"

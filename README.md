@@ -393,14 +393,14 @@ ghcr.io/cnmeeko/meeko-console:latest
 
 | 文件 | 说明 |
 |------|------|
-| `meeko-console-<版本>-linux-amd64.tar.gz` | x86_64 服务器用的镜像离线包（`docker save` 产物） |
-| `meeko-console-<版本>-linux-arm64.tar.gz` | ARM64 服务器用（甲骨文 ARM、群晖 ARM 机型等） |
+| `meeko-console_<版本>_DOCKERamd64.tar.gz` | x86_64 服务器用的镜像离线包（`docker save` 产物） |
+| `meeko-console_<版本>_DOCKERarm64.tar.gz` | ARM64 服务器用（甲骨文 ARM、群晖 ARM 机型等） |
 | `SHA256SUMS.txt` | 两个包的 sha256，下载后校验 |
 
 内网 / 无外网服务器这样部署，不连 GHCR 也能跑：
 
 ```bash
-docker load -i meeko-console-0.3.0-linux-amd64.tar.gz   # 按服务器架构选
+docker load -i meeko-console_0.3.44_DOCKERamd64.tar.gz   # 按服务器架构选
 sha256sum -c SHA256SUMS.txt
 # 加载后镜像标签为 ghcr.io/cnmeeko/meeko-console:0.3.0
 docker tag ghcr.io/cnmeeko/meeko-console:0.3.0 meeko-console:latest
@@ -471,7 +471,7 @@ chmod 644 /etc/cron.d/meeko-autoupdate
 
 ### 安装（手动上传）
 
-1. 到 [Releases](https://github.com/cnMeeko/meeko-console/releases) 下载对应架构：`meeko-console-client_<版本>_x86.fpk` 或 `_arm.fpk`
+1. 到 [Releases](https://github.com/cnMeeko/meeko-console/releases) 下载对应架构：`meeko-console-client_<版本>_FNOSx86.fpk` 或 `_FNOSarm.fpk`
 2. 飞牛「应用中心 → 手动安装」，上传后按向导装完
 3. 桌面出现「Meeko 面板」图标，点开是窗口化界面；也可以直接访问 `http://NAS_IP:9443`
 4. 默认账号 `admin / admin`，登录后立刻在「修改账号」里改掉
@@ -582,13 +582,18 @@ CI 里已自动化：`.github/workflows/fnos-fpk.yml` 按 matrix 拉取对应架
 
 ```bash
 # x86 设备
-opkg install meeko-console_<版本>_x86.ipk
+opkg install meeko-console_<版本>_OWRTx86.ipk
 
 # arm 设备（通用包）
-opkg install meeko-console_<版本>_arm.ipk
+opkg install meeko-console_<版本>_OWRTarm.ipk
 
 # 若 opkg 仍报架构不符
-opkg install --force-architecture meeko-console_<版本>_arm.ipk
+opkg install --force-architecture meeko-console_<版本>_OWRTarm.ipk
+
+OpenWrt 25.x（内核 6.6 起，包管理换成 apk）用 `.apk`（未签名，需 `--allow-untrusted`）：
+
+apk add --allow-untrusted ./meeko-console_<版本>_OWRTx86.apk
+apk add --allow-untrusted ./meeko-console_<版本>_OWRTarm.apk
 
 # 安装后启动/自启
 /etc/init.d/meeko-console enable

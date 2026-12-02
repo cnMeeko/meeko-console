@@ -161,9 +161,9 @@ jobs:
           set -euo pipefail
           fnpack build --directory build-fpk --nosign
           mkdir -p dist
-          mv meeko-console-client.fpk "dist/meeko-console-client_${{ steps.ver.outputs.version }}_${{ matrix.arch }}.fpk"
+          mv meeko-console-client.fpk "dist/meeko-console-client_${{ steps.ver.outputs.version }}_FNOS${{ matrix.arch }}.fpk"
           ls -lh dist
-          IPK="dist/meeko-console-client_${{ steps.ver.outputs.version }}_${{ matrix.arch }}.fpk"
+          IPK="dist/meeko-console-client_${{ steps.ver.outputs.version }}_FNOS${{ matrix.arch }}.fpk"
           # 先落盘再 grep：直接管传给 grep -q 会让 tar 收到 SIGPIPE，pipefail 下会被判失败
           tar -xzf "$IPK" -O manifest > /tmp/manifest.txt
           cat /tmp/manifest.txt
@@ -225,16 +225,16 @@ jobs:
           set -euo pipefail
           VERSION="${{ steps.ver.outputs.version }}"
           TAG="${{ github.ref_type == 'tag' && github.ref_name || inputs.publish }}"
-          X86="dist/meeko-console-client_${VERSION}_x86.fpk"
-          ARM="dist/meeko-console-client_${VERSION}_arm.fpk"
+          X86="dist/meeko-console-client_${VERSION}_FNOSx86.fpk"
+          ARM="dist/meeko-console-client_${VERSION}_FNOSarm.fpk"
           python3 scripts/gen-source-index.py \
             --version "$VERSION" \
             --tag "$TAG" \
             --repo "cnMeeko/meeko-console" \
             --x86-file "$X86" \
             --arm-file "$ARM" \
-            --x86-url "https://github.com/cnMeeko/meeko-console/releases/download/${TAG}/meeko-console-client_${VERSION}_x86.fpk" \
-            --arm-url "https://github.com/cnMeeko/meeko-console/releases/download/${TAG}/meeko-console-client_${VERSION}_arm.fpk"
+            --x86-url "https://github.com/cnMeeko/meeko-console/releases/download/${TAG}/meeko-console-client_${VERSION}_FNOSx86.fpk" \
+            --arm-url "https://github.com/cnMeeko/meeko-console/releases/download/${TAG}/meeko-console-client_${VERSION}_FNOSarm.fpk"
           echo "--- fnpack.json 片段 ---"
           head -n 40 fnpack.json
 

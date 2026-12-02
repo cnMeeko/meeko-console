@@ -60,8 +60,8 @@ jobs:
           (cd build-ipk/CONTROL && tar -czf ../control.tar.gz .)
           (cd build-ipk/data && tar -czf ../data.tar.gz .)
           echo 2.0 > build-ipk/debian-binary
-          (cd build-ipk && ar r "meeko-console_${VERSION}_${SUFFIX}.ipk" debian-binary control.tar.gz data.tar.gz)
-          mkdir -p dist && cp "build-ipk/meeko-console_${VERSION}_${SUFFIX}.ipk" dist/
+          (cd build-ipk && ar r "meeko-console_${VERSION}_OWRT${SUFFIX}.ipk" debian-binary control.tar.gz data.tar.gz)
+          mkdir -p dist && cp "build-ipk/meeko-console_${VERSION}_OWRT${SUFFIX}.ipk" dist/
           ls -lh dist
 
       - name: 校验 ipk 结构
@@ -69,7 +69,7 @@ jobs:
           set -euo pipefail
           VERSION="${{ steps.ver.outputs.version }}"
           SUFFIX="${{ matrix.suffix }}"
-          IPK="dist/meeko-console_${VERSION}_${SUFFIX}.ipk"
+          IPK="dist/meeko-console_${VERSION}_OWRT${SUFFIX}.ipk"
           # 先落盘再 grep，避免 tar/ar 因 SIGPIPE 被判失败
           ar t "$IPK" > /tmp/arlist.txt
           cat /tmp/arlist.txt
@@ -114,7 +114,7 @@ jobs:
         run: |
           set -euo pipefail
           VERSION=$(cat VERSION | tr -d '[:space:]')
-          APK="dist-apk/meeko-console-${VERSION}-${{ matrix.suffix }}.apk"
+          APK="dist-apk/meeko-console_${VERSION}_OWRT${{ matrix.suffix }}.apk"
           tar -tzf "$APK" > /tmp/apklist.txt
           grep -q ".PKGINFO" /tmp/apklist.txt
           grep -q "etc/init.d/meeko-console" /tmp/apklist.txt

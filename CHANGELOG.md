@@ -2,6 +2,17 @@
 
 版本号以仓库根目录的 [`VERSION`](./VERSION) 为准，镜像标签由 CI 自动按该版本生成。
 
+## 0.3.44 — 2026-12-02
+
+### 变更
+
+安装包文件名统一带上系统与架构，下载页一眼能分：
+
+- 飞牛 fnOS：`meeko-console-client_<版本>_FNOSx86.fpk` / `_FNOSarm.fpk`
+- OpenWrt / iStoreOS（opkg）：`meeko-console_<版本>_OWRTx86.ipk` / `_OWRTarm.ipk`
+- OpenWrt 25.x（apk）：`meeko-console_<版本>_OWRTx86.apk` / `_OWRTarm.apk`
+- Docker 离线镜像：`meeko-console_<版本>_DOCKERamd64.tar.gz` / `_DOCKERarm64.tar.gz`
+
 ## 0.3.43 — 2026-12-02
 
 ### 新增
