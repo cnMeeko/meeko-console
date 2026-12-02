@@ -162,6 +162,23 @@
               "size": 49945580
             }
           }
+        },
+        "0.3.28": {
+          "changelog": "自动转发的控制端口可在面板里改：EasyTier 卡片「自动转发」下方新增「控制端口」输入框 + 保存按钮，范围 1024-65535，默认 20000。\n保存后立即重启控制口生效并写入 proxy/config.json，面板重启后沿用；切换端口不会断开已建立的隧道\n新端口被占用或无法监听时给出明确提示，并自动回滚到旧端口，服务不中断\n非法输入（非整数、小于 1024、大于 65535）直接拒绝\n接口 PUT /api/ssl-console/easytier/proxy 现在支持 {\"port\": 20123}，可与 {\"enabled\": true} 一起提交。",
+          "updated_at": "2026-12-02T10:27:37+08:00",
+          "os_min_version": "0.9.0",
+          "packages": {
+            "x86": {
+              "download_url": "https://github.com/cnMeeko/meeko-console/releases/download/v0.3.28/meeko-console-client_0.3.28_x86.fpk",
+              "sha256": "9a6ec50e3adc5737acf098434fe1d2de5d890b9fdaad57b6fbff675d9a8c29fc",
+              "size": 53495225
+            },
+            "arm": {
+              "download_url": "https://github.com/cnMeeko/meeko-console/releases/download/v0.3.28/meeko-console-client_0.3.28_arm.fpk",
+              "sha256": "a830b181a219596388f34cb7b51f82595791ecd900c5499cc1fca6a168f168bc",
+              "size": 49946672
+            }
+          }
         }
       }
     }
