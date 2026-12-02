@@ -71,6 +71,7 @@ public class ProxyService extends Service {
         long lastStart;
         int restarts;
         long nextAttempt;
+        boolean portWarned;
     }
 
     public static boolean isRunning() {
@@ -105,8 +106,26 @@ public class ProxyService extends Service {
 
     static void addLog(String line) {
         synchronized (LOCK) {
-            LOGS.add(line);
+            String stamped = new java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US)
+                    .format(new java.util.Date()) + "  " + line;
+            LOGS.add(stamped);
             while (LOGS.size() > 400) LOGS.remove(0);
+        }
+    }
+
+    /** 把日志追加到应用私有目录，方便用户复制或重启后回看 */
+    private static void appendFileLog(Context c, String line) {
+        try {
+            File f = new File(c.getFilesDir(), "meeko.log");
+            if (f.exists() && f.length() > 512 * 1024) {
+                File old = new File(c.getFilesDir(), "meeko.old.log");
+                if (old.exists()) old.delete();
+                f.renameTo(old);
+            }
+            java.io.FileOutputStream fos = new java.io.FileOutputStream(f, true);
+            fos.write((line + "\n").getBytes("UTF-8"));
+            fos.close();
+        } catch (Exception ignored) {
         }
     }
 
@@ -137,7 +156,7 @@ public class ProxyService extends Service {
         startForegroundSafely();
 
         if (ACTION_RESTART.equals(action)) {
-            addLog("收到重连指令");
+            log("收到重连指令");
             stopAll();
             startAll();
             return START_STICKY;
@@ -149,6 +168,102 @@ public class ProxyService extends Service {
 
         startAll();
         return START_STICKY;
+    }
+
+    private void log(String line) {
+        addLog(line);
+        appendFileLog(this, line);
+    }
+
+    private String binPathForProbe() {
+        return new File(getApplicationInfo().nativeLibraryDir, "libeasytiercore.so").getAbsolutePath();
+    }
+
+    /** 内核查不到、端口不通这类问题，先把能自证的信息都打出来 */
+    private void probeBinary(String binPath) {
+        try {
+            java.io.File f = new java.io.File(binPath);
+            log("内置内核: " + binPath + " 存在=" + f.exists() + " 可执行=" + f.canExecute()
+                    + " 大小=" + (f.exists() ? f.length() : 0));
+        } catch (Exception e) {
+            log("检查内核失败: " + e);
+        }
+        Process p = null;
+        try {
+            p = new ProcessBuilder(binPath, "--version").redirectErrorStream(true).start();
+            java.io.BufferedReader r = new java.io.BufferedReader(new java.io.InputStreamReader(p.getInputStream()));
+            String line = r.readLine();
+            log("内核自检: " + (line == null ? "无输出" : line.trim()));
+            p.waitFor();
+        } catch (Exception e) {
+            log("内核无法执行（" + e.getClass().getSimpleName() + ": " + e.getMessage()
+                    + "），这通常是系统拒绝运行内置二进制，请把这段日志发给我");
+        } finally {
+            if (p != null) try {
+                p.destroy();
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
+    /** 端口被自己监听成功才会是 true；用于判断内核是否真的起来了 */
+    static boolean portOpen(int port) {
+        java.net.Socket s = new java.net.Socket();
+        try {
+            s.connect(new java.net.InetSocketAddress("127.0.0.1", port), 1500);
+            return true;
+        } catch (Exception e) {
+            return false;
+        } finally {
+            try {
+                s.close();
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
+    /** 给界面「复制诊断」用：一次性把关键状态吐成文本 */
+    public static String diagnostics(Context c) {
+        StringBuilder sb = new StringBuilder();
+        sb.append("EasyTier面板 诊断\n");
+        sb.append("版本: ").append(UpdateManager.currentVersion(c)).append("\n");
+        sb.append("控制端口: ").append(Profiles.ctrlPort(c)).append(" 运行中: ").append(running).append("\n");
+        sb.append("局域网 IP: ").append(lanIp).append("\n");
+        sb.append("状态: ").append(statusText).append("\n");
+        sb.append("保活: ").append(Profiles.keepAlive(c)).append(" 自启: ").append(Profiles.autoStart(c)).append("\n");
+        List<NetState> st = states();
+        for (NetState s : st) {
+            sb.append("- ").append(s.name).append(" 在线=").append(s.alive)
+                    .append(" 虚拟IP=").append(s.virtualIp.isEmpty() ? "无" : s.virtualIp)
+                    .append(" 节点=").append(s.peers).append(" 重连=").append(s.restarts);
+            if (!s.lastError.isEmpty()) sb.append(" 错误=").append(s.lastError);
+            sb.append("\n");
+        }
+        synchronized (LOCK) {
+            for (Session s : SESSIONS) {
+                sb.append("  [进程] ").append(s.profile.title())
+                        .append(" pid=").append(pidOf(s.process))
+                        .append(" socks=").append(s.profile.socksPort)
+                        .append(" 端口可连=").append(portOpen(s.profile.socksPort))
+                        .append("\n");
+            }
+        }
+        sb.append("--- 最近日志 ---\n");
+        List<String> logs = logs();
+        int from = Math.max(0, logs.size() - 40);
+        for (int i = from; i < logs.size(); i++) sb.append(logs.get(i)).append('\n');
+        return sb.toString();
+    }
+
+    private static String pidOf(Process p) {
+        if (p == null) return "null";
+        try {
+            java.lang.reflect.Field f = p.getClass().getDeclaredField("pid");
+            f.setAccessible(true);
+            return String.valueOf(f.getInt(p));
+        } catch (Exception e) {
+            return "?";
+        }
     }
 
     private void startAll() {
@@ -164,12 +279,13 @@ public class ProxyService extends Service {
         ctrlPort = Profiles.ctrlPort(this);
         statusText = "启动中…";
 
+        probeBinary(binPathForProbe());
         List<Profile> list = Profiles.enabled(this);
-        addLog("本机局域网 IP: " + lanIp + " · 启用网络 " + list.size() + " 组 · 控制端口 " + ctrlPort);
+        log("本机局域网 IP: " + lanIp + " · 启用网络 " + list.size() + " 组 · 控制端口 " + ctrlPort);
 
         if (list.isEmpty()) {
             statusText = "没有启用中的网络组";
-            addLog("请先添加并启用至少一组网络");
+            log("请先添加并启用至少一组网络");
             notifyStatus(statusText);
             return;
         }
@@ -180,7 +296,7 @@ public class ProxyService extends Service {
         }
         String binPath = new File(getApplicationInfo().nativeLibraryDir, "libeasytiercore.so").getAbsolutePath();
         if (!new File(binPath).exists()) {
-            addLog("内核文件缺失: " + binPath);
+            log("内核文件缺失: " + binPath);
             statusText = "内核缺失，安装包不完整";
             notifyStatus(statusText);
             return;
@@ -193,7 +309,7 @@ public class ProxyService extends Service {
             // 多组同时监听会抢同一个端口，冲突的组自动改为「不监听，只主动出站」
             if (p.listenPort > 0) {
                 if (!usedPorts.add(p.listenPort)) {
-                    addLog("[" + p.title() + "] 监听端口 " + p.listenPort + " 已被其他组占用，本组改为仅出站");
+                    log("[" + p.title() + "] 监听端口 " + p.listenPort + " 已被其他组占用，本组改为仅出站");
                     p.listenPort = 0;
                 }
             }
@@ -219,7 +335,7 @@ public class ProxyService extends Service {
             proxy = new HttpProxy(ctrlPort, socksPorts, ProxyService::addLog);
             proxy.start();
         } catch (Exception e) {
-            addLog("控制端口启动失败: " + e.getMessage());
+            log("控制端口启动失败: " + e.getMessage());
             statusText = "控制端口 " + ctrlPort + " 被占用，换一个端口试试";
             notifyStatus(statusText);
             return;
@@ -233,7 +349,7 @@ public class ProxyService extends Service {
         notifyStatus(statusText);
         KeepAliveJob.schedule(this);
         KeepAliveReceiver.schedule(this);
-        addLog("转发地址示例: http://" + lanIp + ":" + ctrlPort + "/192.168.3.3:80");
+        log("转发地址示例: http://" + lanIp + ":" + ctrlPort + "/192.168.3.3:80");
     }
 
     private void launch(Session s, String binPath, NetState st) {
@@ -247,6 +363,9 @@ public class ProxyService extends Service {
             cmd.add(p.secret.trim());
         }
         List<String> peers = p.peerList();
+        if (peers.isEmpty()) {
+            log("[" + p.title() + "] 没有填初始节点，只能等别人来连；连不上时先补一个可达的 tcp://节点:11010");
+        }
         if (!peers.isEmpty()) {
             cmd.add("--peers");
             cmd.add(String.join(",", peers));
@@ -313,17 +432,18 @@ public class ProxyService extends Service {
             cmd.add("true");
         }
 
-        addLog("[" + p.title() + "] 启动: " + String.join(" ", cmd));
+        log("[" + p.title() + "] 启动: " + String.join(" ", cmd));
         try {
             ProcessBuilder pb = new ProcessBuilder(cmd);
             pb.directory(getFilesDir());
             pb.redirectErrorStream(true);
             s.process = pb.start();
             s.lastStart = System.currentTimeMillis();
+            s.portWarned = false;
             st.alive = true;
             pipe(s, st);
         } catch (Exception e) {
-            addLog("[" + p.title() + "] 内核启动失败: " + e);
+            log("[" + p.title() + "] 内核启动失败: " + e);
             st.alive = false;
             st.lastError = String.valueOf(e.getMessage());
         }
@@ -337,14 +457,14 @@ public class ProxyService extends Service {
                 BufferedReader r = new BufferedReader(new InputStreamReader(proc.getInputStream()));
                 String line;
                 while ((line = r.readLine()) != null) {
-                    addLog("[" + p.title() + "] " + line);
+                    log("[" + p.title() + "] " + line);
                     parseLine(line, st);
                 }
             } catch (Exception ignored) {
             }
             if (running) {
                 st.alive = false;
-                addLog("[" + p.title() + "] 内核退出（看门狗会自动重连）");
+                log("[" + p.title() + "] 内核退出（看门狗会自动重连）");
                 rebuildStatus();
             }
         }, "et-log-" + p.id);
@@ -397,13 +517,21 @@ public class ProxyService extends Service {
                 for (Session s : snapshot) {
                     if (!running) return;
                     NetState st = stateOf(s.profile.id);
-                    if (s.process != null && s.process.isAlive()) continue;
+                    if (s.process != null && s.process.isAlive()) {
+                        if (!s.portWarned && now - s.lastStart > 5000
+                                && !portOpen(s.profile.socksPort)) {
+                            s.portWarned = true;
+                            log("[" + s.profile.title() + "] 进程在跑但本地 SOCKS5 " + s.profile.socksPort
+                                    + " 没监听，内核可能没起来（看上面几行日志）");
+                        }
+                        continue;
+                    }
                     if (st != null) st.alive = false;
                     if (now < s.nextAttempt) continue;
                     s.restarts++;
                     int backoff = (int) Math.min(30, 2 + s.restarts * 3);
                     s.nextAttempt = now + backoff * 1000L;
-                    addLog("[重连] " + s.profile.title() + " 第 " + s.restarts + " 次重启，退避 " + backoff + "s");
+                    log("[重连] " + s.profile.title() + " 第 " + s.restarts + " 次重启，退避 " + backoff + "s");
                     launch(s, binPath, st != null ? st : new NetState());
                     if (st != null) st.restarts = s.restarts;
                 }
@@ -452,14 +580,14 @@ public class ProxyService extends Service {
             wakeLock.setReferenceCounted(false);
             wakeLock.acquire();
         } catch (Exception e) {
-            addLog("获取 CPU 锁失败: " + e.getMessage());
+            log("获取 CPU 锁失败: " + e.getMessage());
         }
         try {
             WifiManager wm = (WifiManager) getApplicationContext().getSystemService(Context.WIFI_SERVICE);
             wifiLock = wm.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "meeko:wifi");
             wifiLock.acquire();
         } catch (Exception e) {
-            addLog("获取 WiFi 锁失败: " + e.getMessage());
+            log("获取 WiFi 锁失败: " + e.getMessage());
         }
     }
 
@@ -500,7 +628,7 @@ public class ProxyService extends Service {
         stopSessions();
         releaseLocks();
         statusText = "已停止";
-        addLog("已停止");
+        log("已停止");
         notifyStatus(statusText);
         synchronized (LOCK) {
             NET_STATES.clear();

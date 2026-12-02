@@ -3,6 +3,8 @@ package com.meeko.etproxy;
 import android.Manifest;
 import android.app.Activity;
 import android.content.Context;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
@@ -221,6 +223,24 @@ public class MainActivity extends Activity {
         tvLog.setTextIsSelectable(true);
         logBox.addView(tvLog);
         logCard.addView(logBox);
+
+        LinearLayout copyRow = Ui.row(this);
+        copyRow.setPadding(0, Ui.dp(this, 8), 0, 0);
+        Button copyLog = Ui.ghost(this, "复制日志");
+        Button copyDiag = Ui.ghost(this, "复制诊断");
+        LinearLayout.LayoutParams cr1 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        cr1.rightMargin = Ui.dp(this, 8);
+        copyRow.addView(copyLog, cr1);
+        copyRow.addView(copyDiag, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        copyLog.setOnClickListener(v -> {
+            copyToClipboard("meeko-log", logText());
+            Ui.toast(this, "日志已复制");
+        });
+        copyDiag.setOnClickListener(v -> {
+            copyToClipboard("meeko-diag", ProxyService.diagnostics(this));
+            Ui.toast(this, "诊断信息已复制");
+        });
+        logCard.addView(copyRow);
         root.addView(logCard);
 
         TextView tip = Ui.sub(this, "用法：手机连 WiFi 后，局域网电脑访问\n"
@@ -459,6 +479,21 @@ public class MainActivity extends Activity {
                 });
             }
         }, "ota-download").start();
+    }
+
+    private String logText() {
+        StringBuilder sb = new StringBuilder();
+        for (String line : ProxyService.logs()) sb.append(line).append('\n');
+        return sb.toString();
+    }
+
+    private void copyToClipboard(String label, String text) {
+        try {
+            ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+            cm.setPrimaryClip(ClipData.newPlainText(label, text));
+        } catch (Exception e) {
+            Ui.toast(this, "复制失败: " + e.getMessage());
+        }
     }
 
     private int statusBarHeight() {

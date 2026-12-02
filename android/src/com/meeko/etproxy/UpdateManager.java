@@ -34,6 +34,8 @@ public class UpdateManager {
     public static final String KEY_LAST_CHECK = "update_last_check";
     public static final String REPO = "cnMeeko/meeko-console";
     public static final String TAG_PREFIX = "android-v";
+    /** 直连 GitHub 常被墙，依次再试几个镜像加速前缀；也可在设置里填自己的代理 */
+    public static final String[] MIRRORS = {"", "https://gh-proxy.com/", "https://ghfast.top/"};
 
     public static class Info {
         public String version = "";
@@ -218,28 +220,32 @@ public class UpdateManager {
     // ---------- 网络：直连 -> 用户代理 -> 本机转发端口 ----------
 
     private static HttpURLConnection open(String url, Context c) throws Exception {
-        List<Proxy> list = proxies(c);
         Exception last = null;
-        for (Proxy p : list) {
+        for (String m : MIRRORS) {
+            String target = m + url;
+            last = null;
+            for (Proxy p : proxies(c)) {
             HttpURLConnection conn = null;
             try {
-                conn = (HttpURLConnection) new URL(url).openConnection(p);
-                conn.setConnectTimeout(10000);
+                conn = (HttpURLConnection) new URL(target).openConnection(p);
+                conn.setConnectTimeout(6000);
                 conn.setReadTimeout(20000);
                 conn.setInstanceFollowRedirects(true);
                 conn.setRequestProperty("User-Agent", "MeekoOTA/1.0 Android");
                 conn.setRequestProperty("Accept", "application/vnd.github+json");
                 int code = conn.getResponseCode();
                 if (code >= 200 && code < 400) return conn;
-                last = new Exception("HTTP " + code + "（" + proxyName(p) + "）");
+                last = new Exception("HTTP " + code + "（" + (m.isEmpty() ? "GitHub" : m) + " / " + proxyName(p) + "）");
                 conn.disconnect();
             } catch (Exception e) {
                 last = e;
                 if (conn != null) conn.disconnect();
             }
+            }
+            if (last != null) continue;
         }
         throw new Exception("网络不通：" + (last == null ? "未知错误" : last.getMessage())
-                + "（可在设置里填更新代理）");
+                + "（可在设置里填更新代理，或开着转发走 EasyTier 网络）");
     }
 
     private static String proxyName(Proxy p) {
