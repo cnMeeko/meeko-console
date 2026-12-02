@@ -298,6 +298,23 @@
               "size": 49955388
             }
           }
+        },
+        "0.3.37": {
+          "changelog": "安装向导里先配端口再安装：安装界面分「端口设置」「需要开放的端口」「安装说明」三步，可直接填 HTTPS 站点端口（8443）、HTTP 跳转端口（8980）、自动转发控制端口（6666）、本机对外 IP（留空自动识别），安装时写入 ports.env，启动器每次都读它。\n同一步里完整列出需要放行的端口清单：9443 面板、8443 HTTPS、8980 跳转、6666 自动转发、40000-50000 隧道池、UDP 11010-11013 EasyTier、8024 NPS 桥接，并标注 9600/15888/2019 只走本机回环不用对外开放。\n自动转发控制端口默认由 20000 改为 6666（安装向导可改、面板里也能改）；首次安装时直接写进面板配置并默认开启。",
+          "updated_at": "2026-12-02T13:14:55+08:00",
+          "os_min_version": "0.9.0",
+          "packages": {
+            "x86": {
+              "download_url": "https://github.com/cnMeeko/meeko-console/releases/download/v0.3.37/meeko-console-client_0.3.37_x86.fpk",
+              "sha256": "f6d976357dead2a1ee56d59600367ea42393c80ba48bb06571f264f85bed0472",
+              "size": 53501319
+            },
+            "arm": {
+              "download_url": "https://github.com/cnMeeko/meeko-console/releases/download/v0.3.37/meeko-console-client_0.3.37_arm.fpk",
+              "sha256": "a283e945714b2495d79e9ecd5d43f63680544e6b893d458262419283cc05c8ad",
+              "size": 49957488
+            }
+          }
         }
       }
     }
