@@ -29,6 +29,22 @@ public class ServiceStarter {
         }
     }
 
+    public static void startForward(Context context) {
+        try {
+            Intent i = new Intent(context, ProxyService.class).setAction(ProxyService.ACTION_START_FORWARD);
+            context.startService(i);
+        } catch (Exception ignored) {
+        }
+    }
+
+    public static void stopForward(Context context) {
+        try {
+            Intent i = new Intent(context, ProxyService.class).setAction(ProxyService.ACTION_STOP_FORWARD);
+            context.startService(i);
+        } catch (Exception ignored) {
+        }
+    }
+
     public static void stop(Context context) {
         try {
             Intent i = new Intent(context, ProxyService.class).setAction(ProxyService.ACTION_STOP);

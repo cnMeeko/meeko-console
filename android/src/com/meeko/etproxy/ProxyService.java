@@ -34,6 +34,8 @@ public class ProxyService extends Service {
     public static final String ACTION_START = "com.meeko.etproxy.START";
     public static final String ACTION_STOP = "com.meeko.etproxy.STOP";
     public static final String ACTION_RESTART = "com.meeko.etproxy.RESTART";
+    public static final String ACTION_START_FORWARD = "com.meeko.etproxy.START_FORWARD";
+    public static final String ACTION_STOP_FORWARD = "com.meeko.etproxy.STOP_FORWARD";
 
     private static final int NOTIFY_ID = 2001;
     private static final String CHANNEL = "meeko_proxy";
@@ -45,6 +47,7 @@ public class ProxyService extends Service {
     private static final List<NetState> NET_STATES = new ArrayList<>();
 
     private static volatile boolean running = false;
+    private static volatile boolean forwardOn = false;
     private static volatile String statusText = "已停止";
     private static volatile String lanIp = "127.0.0.1";
     private static volatile int ctrlPort = Profiles.DEFAULT_CTRL_PORT;
@@ -76,6 +79,10 @@ public class ProxyService extends Service {
 
     public static boolean isRunning() {
         return running;
+    }
+
+    public static boolean isForwardOn() {
+        return running && forwardOn;
     }
 
     public static String statusText() {
@@ -154,6 +161,21 @@ public class ProxyService extends Service {
         }
 
         startForegroundSafely();
+
+        if (ACTION_START_FORWARD.equals(action)) {
+            if (!running) {
+                log("先启动 EasyTier，再开转发");
+                notifyStatus(statusText);
+                return START_STICKY;
+            }
+            startForwardInternal();
+            return START_STICKY;
+        }
+
+        if (ACTION_STOP_FORWARD.equals(action)) {
+            stopForwardInternal();
+            return START_STICKY;
+        }
 
         if (ACTION_RESTART.equals(action)) {
             log("收到重连指令");
@@ -341,6 +363,7 @@ public class ProxyService extends Service {
             proxy.stop();
             proxy = null;
         }
+        forwardOn = false;
         stopSessions();
         lanIp = detectLanIp();
         HttpProxy.lanIp = lanIp;
@@ -419,18 +442,6 @@ public class ProxyService extends Service {
             SESSIONS.addAll(created);
         }
 
-        int[] socksPorts = new int[created.size()];
-        for (int i = 0; i < created.size(); i++) socksPorts[i] = created.get(i).profile.socksPort;
-        try {
-            proxy = new HttpProxy(ctrlPort, socksPorts, ProxyService::addLog);
-            proxy.start();
-        } catch (Exception e) {
-            log("控制端口启动失败: " + e.getMessage());
-            statusText = "控制端口 " + ctrlPort + " 被占用，换一个端口试试";
-            notifyStatus(statusText);
-            return;
-        }
-
         running = true;
         Profiles.setLastRunning(this, true);
         rebuildStatus();
@@ -439,7 +450,57 @@ public class ProxyService extends Service {
         notifyStatus(statusText);
         KeepAliveJob.schedule(this);
         KeepAliveReceiver.schedule(this);
-        log("转发地址示例: http://" + lanIp + ":" + ctrlPort + "/192.168.3.3:80");
+        log("EasyTier 已启动（转发需要单独点「启动转发」）");
+        if (Profiles.lastForward(this)) startForwardInternal();
+    }
+
+    /** 只启动 HTTP 转发（依赖已经跑着的各个 SOCKS5 实例） */
+    private void startForwardInternal() {
+        if (proxy != null) {
+            log("转发已经在运行");
+            return;
+        }
+        // 控制端口可能在内核启动后被改过，这里现取一次
+        ctrlPort = Profiles.ctrlPort(this);
+        if (ctrlPort <= 0 || ctrlPort > 65535) ctrlPort = Profiles.DEFAULT_CTRL_PORT;
+        List<Integer> ports = new ArrayList<>();
+        synchronized (LOCK) {
+            for (Session s : SESSIONS) ports.add(s.profile.socksPort);
+        }
+        if (ports.isEmpty()) {
+            log("转发启动失败：还没有运行的 EasyTier 内核");
+            return;
+        }
+        int[] socksPorts = new int[ports.size()];
+        for (int i = 0; i < ports.size(); i++) socksPorts[i] = ports.get(i);
+        try {
+            proxy = new HttpProxy(ctrlPort, socksPorts, ProxyService::addLog);
+            proxy.start();
+            forwardOn = true;
+            Profiles.setLastForward(this, true);
+            log("转发已启动: http://" + lanIp + ":" + ctrlPort + "/目标IP:端口");
+            rebuildStatus();
+        } catch (Exception e) {
+            proxy = null;
+            forwardOn = false;
+            log("控制端口启动失败: " + e.getMessage()
+                    + "（端口 " + ctrlPort + " 可能被占用，换一个再试）");
+            notifyStatus(statusText);
+        }
+    }
+
+    private void stopForwardInternal() {
+        if (proxy != null) {
+            try {
+                proxy.stop();
+            } catch (Exception ignored) {
+            }
+            proxy = null;
+        }
+        if (forwardOn) log("转发已停止（EasyTier 保持在线）");
+        forwardOn = false;
+        Profiles.setLastForward(this, false);
+        rebuildStatus();
     }
 
     private void launch(Session s, String binPath, NetState st) {
@@ -670,9 +731,11 @@ public class ProxyService extends Service {
             if (s.peers > 0) sb.append(" 节点").append(s.peers);
         }
         if (aliveCount == 0) {
-            statusText = "内核未运行（0/" + st.size() + "）· 端口 " + ctrlPort + " · 看日志找原因";
+            statusText = "内核未运行（0/" + st.size() + "）· " + (forwardOn ? "转发开" : "转发关")
+                    + " · 看日志找原因";
         } else {
-            statusText = aliveCount + "/" + st.size() + " 组在线 · 端口 " + ctrlPort + " · " + lanIp
+            statusText = aliveCount + "/" + st.size() + " 组在线 · " + (forwardOn ? "转发开" : "转发关")
+                    + " · " + lanIp + (forwardOn ? ":" + ctrlPort : "")
                     + (sb.length() > 0 ? " · " + sb : "");
         }
         notifyStatus(statusText);
@@ -733,11 +796,15 @@ public class ProxyService extends Service {
     private void stopAll(boolean quiet) {
         reconnecting = quiet;
         running = false;
+        if (forwardOn) log("转发已停止");
+        forwardOn = false;
+        Profiles.setLastForward(this, false);
         stopWatchdog();
         if (proxy != null) {
             proxy.stop();
             proxy = null;
         }
+        forwardOn = false;
         stopSessions();
         releaseLocks();
         statusText = "已停止";

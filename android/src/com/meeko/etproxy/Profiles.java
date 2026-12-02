@@ -15,6 +15,7 @@ public class Profiles {
     public static final String KEY_AUTO_START = "auto_start";
     public static final String KEY_KEEP_ALIVE = "keep_alive";
     public static final String KEY_LAST_RUNNING = "last_running";
+    public static final String KEY_LAST_FORWARD = "last_forward";
 
     public static final int DEFAULT_CTRL_PORT = 8666;
     private static final int BASE_SOCKS = 1080;
@@ -50,6 +51,14 @@ public class Profiles {
 
     public static boolean lastRunning(Context c) {
         return sp(c).getBoolean(KEY_LAST_RUNNING, false);
+    }
+
+    public static boolean lastForward(Context c) {
+        return sp(c).getBoolean(KEY_LAST_FORWARD, false);
+    }
+
+    public static void setLastForward(Context c, boolean v) {
+        sp(c).edit().putBoolean(KEY_LAST_FORWARD, v).apply();
     }
 
     public static void setLastRunning(Context c, boolean v) {

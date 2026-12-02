@@ -32,6 +32,8 @@ public class MainActivity extends Activity {
     private LinearLayout root;
     private LinearLayout groupBox, logBox;
     private TextView tvStatus, tvAddr, tvOnline, tvLog, tvEmpty;
+    private Button btnForward;
+    private android.widget.ScrollView logScroll;
     private Button btnToggle;
     private EditText etPort, etUpdateProxy;
     private TextView tvVer, tvUpdateMsg;
@@ -93,12 +95,22 @@ public class MainActivity extends Activity {
         head.addView(tvStatus);
         root.addView(head);
 
-        btnToggle = Ui.primary(this, "启动转发");
+        LinearLayout btnRow = Ui.row(this);
+        btnToggle = Ui.primary(this, "启动 EasyTier");
+        btnForward = Ui.ghost(this, "启动转发");
+        btnForward.setTextSize(13);
+        LinearLayout.LayoutParams b1 = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        b1.rightMargin = Ui.dp(this, 10);
+        btnRow.addView(btnToggle, b1);
+        btnRow.addView(btnForward, new LinearLayout.LayoutParams(
+                Ui.dp(this, 96), ViewGroup.LayoutParams.WRAP_CONTENT));
         LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         blp.topMargin = Ui.dp(this, 14);
-        root.addView(btnToggle, blp);
-        btnToggle.setOnClickListener(v -> toggle());
+        root.addView(btnRow, blp);
+        btnToggle.setOnClickListener(v -> toggleKernel());
+        btnForward.setOnClickListener(v -> toggleForward());
 
         // 网络组
         root.addView(Ui.sectionTitle(this, "网络组"));
@@ -229,12 +241,15 @@ public class MainActivity extends Activity {
         LinearLayout logHead = Ui.row(this);
         logHead.addView(Ui.title(this, "内核与转发日志"),
                 new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        TextView toggle = Ui.text(this, "展开", 12, Ui.color(this, R.color.primary), false);
+        TextView toggle = Ui.text(this, "最近 6 行", 12, Ui.color(this, R.color.primary), false);
         toggle.setPadding(Ui.dp(this, 8), Ui.dp(this, 4), Ui.dp(this, 8), Ui.dp(this, 4));
         toggle.setOnClickListener(v -> {
             logExpanded = !logExpanded;
-            toggle.setText(logExpanded ? "收起" : "展开");
-            logBox.setVisibility(logExpanded ? View.VISIBLE : View.GONE);
+            toggle.setText(logExpanded ? "收起" : "最近 6 行");
+            android.view.ViewGroup.LayoutParams lp = logScroll.getLayoutParams();
+            lp.height = Ui.dp(this, logExpanded ? 300 : 96);
+            logScroll.setLayoutParams(lp);
+            refreshStatus();
         });
         logHead.addView(toggle);
         TextView clear = Ui.text(this, "清空", 12, Ui.color(this, R.color.sub), false);
@@ -244,14 +259,19 @@ public class MainActivity extends Activity {
         logCard.addView(logHead);
 
         logBox = Ui.column(this);
-        logBox.setVisibility(View.GONE);
         logBox.setPadding(0, Ui.dp(this, 10), 0, 0);
         tvLog = Ui.text(this, "", 11, Ui.color(this, R.color.logtext), false);
         tvLog.setTypeface(Typeface.MONOSPACE);
-        tvLog.setBackground(Ui.bg(this, R.drawable.logbg));
-        tvLog.setPadding(Ui.dp(this, 12), Ui.dp(this, 10), Ui.dp(this, 12), Ui.dp(this, 10));
+        tvLog.setPadding(Ui.dp(this, 12), Ui.dp(this, 8), Ui.dp(this, 12), Ui.dp(this, 8));
         tvLog.setTextIsSelectable(true);
-        logBox.addView(tvLog);
+        logScroll = new android.widget.ScrollView(this);
+        logScroll.setBackground(Ui.bg(this, R.drawable.logbg));
+        logScroll.setVerticalScrollBarEnabled(false);
+        LinearLayout.LayoutParams lslp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 96));
+        lslp.topMargin = 0;
+        logScroll.addView(tvLog);
+        logBox.addView(logScroll, lslp);
         logCard.addView(logBox);
 
         LinearLayout copyRow = Ui.row(this);
@@ -283,7 +303,7 @@ public class MainActivity extends Activity {
         return scroll;
     }
 
-    private void toggle() {
+    private void toggleKernel() {
         if (ProxyService.isRunning()) {
             ServiceStarter.stop(this);
             return;
@@ -296,6 +316,19 @@ public class MainActivity extends Activity {
         }
         savePort();
         ServiceStarter.start(this, true);
+    }
+
+    private void toggleForward() {
+        if (!ProxyService.isRunning()) {
+            Ui.toast(this, "先启动 EasyTier，再开转发");
+            return;
+        }
+        if (ProxyService.isForwardOn()) {
+            ServiceStarter.stopForward(this);
+        } else {
+            savePort();
+            ServiceStarter.startForward(this);
+        }
     }
 
     private void savePort() {
@@ -325,10 +358,11 @@ public class MainActivity extends Activity {
 
     private void refreshStatus() {
         boolean run = ProxyService.isRunning();
+        boolean fwd = ProxyService.isForwardOn();
         tvStatus.setText(ProxyService.statusText());
         tvAddr.setText(ProxyService.lanIpText() + ":" + Profiles.ctrlPort(this));
         tvOnline.setText(ProxyService.states().size() + " 组配置");
-        btnToggle.setText(run ? "停止转发" : "启动转发");
+        btnToggle.setText(run ? "停止 EasyTier" : "启动 EasyTier");
         if (run) {
             btnToggle.setBackground(Ui.bg(this, R.drawable.btn_danger));
             btnToggle.setTextColor(Ui.color(this, R.color.bad));
@@ -336,10 +370,19 @@ public class MainActivity extends Activity {
             btnToggle.setBackground(Ui.bg(this, R.drawable.btn_primary));
             btnToggle.setTextColor(Color.WHITE);
         }
-        if (logExpanded) {
-            StringBuilder sb = new StringBuilder();
-            for (String line : ProxyService.logs()) sb.append(line).append('\n');
+        btnForward.setText(fwd ? "停止转发" : "启动转发");
+        btnForward.setEnabled(run);
+        btnForward.setAlpha(run ? 1f : 0.45f);
+        if (fwd) btnForward.setTextColor(Ui.color(this, R.color.primary));
+        else btnForward.setTextColor(Ui.color(this, R.color.sub));
+
+        StringBuilder sb = new StringBuilder();
+        java.util.List<String> all = ProxyService.logs();
+        int from = logExpanded ? Math.max(0, all.size() - 200) : Math.max(0, all.size() - 6);
+        for (int i = from; i < all.size(); i++) sb.append(all.get(i)).append('\n');
+        if (!sb.toString().equals(tvLog.getText().toString())) {
             tvLog.setText(sb.toString());
+            logScroll.post(() -> logScroll.fullScroll(android.view.View.FOCUS_DOWN));
         }
     }
 
