@@ -45,6 +45,8 @@ public class ProxyService extends Service {
     private static final List<String> LOGS = new ArrayList<>();
     private static final List<Session> SESSIONS = new ArrayList<>();
     private static final List<NetState> NET_STATES = new ArrayList<>();
+    private static final List<PeerInfo> PEERS = new ArrayList<>();
+    private static volatile String PEER_SIG = "";
 
     private static volatile boolean running = false;
     private static volatile boolean forwardOn = false;
@@ -65,7 +67,23 @@ public class ProxyService extends Service {
         public int peers = -1;
         public boolean alive = false;
         public int restarts = 0;
+        public int rpcPort = 0;
         public String lastError = "";
+    }
+
+    /** 节点信息（来自内置 easytier-cli，和网页端看到的一样） */
+    public static class PeerInfo {
+        public String name = "";
+        public String ipv4 = "";
+        public String cost = "";
+        public String proto = "";
+        public String lat = "";
+        public String loss = "";
+        public String rx = "";
+        public String tx = "";
+        public String nat = "";
+        public String version = "";
+        public boolean local = false;
     }
 
     private static class Session {
@@ -103,6 +121,16 @@ public class ProxyService extends Service {
         synchronized (LOCK) {
             return new ArrayList<>(LOGS);
         }
+    }
+
+    public static List<PeerInfo> peers() {
+        synchronized (LOCK) {
+            return new ArrayList<>(PEERS);
+        }
+    }
+
+    public static String peerSignature() {
+        return PEER_SIG;
     }
 
     public static List<NetState> states() {
@@ -466,6 +494,7 @@ public class ProxyService extends Service {
             }
             NetState st = new NetState();
             st.id = p.id;
+            st.rpcPort = p.rpcPort;
             st.name = p.title();
             synchronized (LOCK) {
                 NET_STATES.add(st);
@@ -773,6 +802,14 @@ public class ProxyService extends Service {
                     launch(s, binPath, st != null ? st : new NetState());
                     if (st != null) st.restarts = s.restarts;
                 }
+                if (running && now - lastPeerRefresh > 6000) {
+                    lastPeerRefresh = now;
+                    refreshPeersForAnyOnline();
+                }
+                if (running && now - lastPeerRefresh > 6000) {
+                    lastPeerRefresh = now;
+                    refreshPeersForAnyOnline();
+                }
                 rebuildStatus();
             }
         }, "et-watchdog");
@@ -816,6 +853,105 @@ public class ProxyService extends Service {
     private boolean hasTcpPeer(Profile p) {
         if (p.peers == null) return false;
         return p.peers.contains("tcp://") || p.peers.contains("://") == false;
+    }
+
+    private long lastPeerRefresh = 0;
+
+    private void refreshPeersForAnyOnline() {
+        int rpc = 0;
+        synchronized (LOCK) {
+            for (Session s : SESSIONS) {
+                NetState st = null;
+                for (NetState n : NET_STATES) if (n.id == s.profile.id) st = n;
+                if (st != null && st.alive) {
+                    rpc = s.profile.rpcPort;
+                    break;
+                }
+            }
+        }
+        if (rpc <= 0) return;
+        refreshPeers(rpc);
+    }
+
+    /** 调内置 easytier-cli 拿 peer 列表（含虚拟IP、主机名、路由、协议、延迟、上下行、丢包、NAT、版本） */
+    private void refreshPeers(int rpcPort) {
+        java.io.File cli = new java.io.File(getApplicationInfo().nativeLibraryDir, "libeasytiercli.so");
+        if (!cli.exists()) {
+            synchronized (LOCK) {
+                if (PEER_SIG.isEmpty()) PEER_SIG = "缺少 easytier-cli";
+            }
+            return;
+        }
+        Process p = null;
+        String out = null;
+        try {
+            p = new ProcessBuilder(cli.getAbsolutePath(),
+                    "-p", "127.0.0.1:" + rpcPort, "-o", "json", "peer")
+                    .redirectErrorStream(true).start();
+            final Process fp = p;
+            Thread killer = new Thread(() -> {
+                try {
+                    Thread.sleep(5000);
+                    fp.destroy();
+                } catch (Exception ignored) {
+                }
+            });
+            killer.setDaemon(true);
+            killer.start();
+            java.io.BufferedReader r = new java.io.BufferedReader(
+                    new java.io.InputStreamReader(p.getInputStream()));
+            StringBuilder sb = new StringBuilder();
+            String line;
+            while ((line = r.readLine()) != null) sb.append(line).append('\n');
+            out = sb.toString();
+            p.waitFor();
+        } catch (Exception e) {
+            return;
+        } finally {
+            if (p != null) try {
+                p.destroy();
+            } catch (Exception ignored) {
+            }
+        }
+        if (out == null) return;
+        int lb = out.indexOf('[');
+        int rb = out.lastIndexOf(']');
+        if (lb < 0 || rb <= lb) return;
+        try {
+            org.json.JSONArray arr = new org.json.JSONArray(out.substring(lb, rb + 1));
+            List<PeerInfo> list = new ArrayList<>();
+            StringBuilder sig = new StringBuilder();
+            for (int i = 0; i < arr.length(); i++) {
+                org.json.JSONObject o = arr.optJSONObject(i);
+                if (o == null) continue;
+                PeerInfo pi = new PeerInfo();
+                pi.ipv4 = o.optString("ipv4", "");
+                pi.name = o.optString("hostname", "");
+                pi.cost = o.optString("cost", "");
+                pi.proto = o.optString("tunnel_proto", "");
+                pi.lat = o.optString("lat_ms", "");
+                pi.loss = o.optString("loss_rate", "");
+                pi.rx = o.optString("rx_bytes", "");
+                pi.tx = o.optString("tx_bytes", "");
+                pi.nat = o.optString("nat_type", "");
+                pi.version = o.optString("version", "");
+                pi.local = pi.cost.equalsIgnoreCase("Local");
+                if (pi.local && !pi.ipv4.isEmpty()) {
+                    for (NetState n : states()) {
+                        if (pi.ipv4.equals(n.virtualIp)) n.virtualIp = pi.ipv4;
+                    }
+                }
+                list.add(pi);
+                sig.append(pi.name).append(pi.ipv4).append(pi.cost).append(pi.lat)
+                        .append(pi.loss).append(pi.rx).append(pi.tx).append(pi.nat);
+            }
+            synchronized (LOCK) {
+                PEERS.clear();
+                PEERS.addAll(list);
+                PEER_SIG = sig.toString();
+            }
+        } catch (Exception ignored) {
+        }
     }
 
     private NetState stateOf(long id) {
@@ -925,6 +1061,8 @@ public class ProxyService extends Service {
         notifyStatus(statusText);
         synchronized (LOCK) {
             NET_STATES.clear();
+            PEERS.clear();
+            PEER_SIG = "";
         }
     }
 

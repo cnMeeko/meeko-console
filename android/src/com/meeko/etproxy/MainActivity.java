@@ -34,7 +34,8 @@ public class MainActivity extends Activity {
 
     private LinearLayout rootEasy, rootSet, rootMine;
     private ScrollView scEasy, scSet, scMine;
-    private LinearLayout groupBox, logBox, navBar;
+    private LinearLayout groupBox, logBox, navBar, peerBox;
+    private String lastPeerSig = "";
     private TextView tvStatus, tvAddr, tvOnline, tvLog, tvEmpty;
     private Button btnToggle, btnForward, btnCheck;
     private EditText etPort;
@@ -179,61 +180,15 @@ public class MainActivity extends Activity {
         btnAdd.setOnClickListener(v -> startActivity(new Intent(this, ProfileActivity.class)));
         groupCard.addView(btnAdd, alp);
         rootEasy.addView(groupCard);
+        // 节点信息（来自内核，含其他客户端）
+        rootEasy.addView(Ui.sectionTitle(this, "节点信息"));
+        LinearLayout peerCard = Ui.card(this);
+        peerBox = Ui.column(this);
+        peerCard.addView(peerBox);
+        rootEasy.addView(peerCard);
 
-        // 运行日志（默认最近 6 行）
-        rootEasy.addView(Ui.sectionTitle(this, "运行日志"));
-        LinearLayout logCard = Ui.card(this);
-        LinearLayout logHead = Ui.row(this);
-        logHead.addView(Ui.title(this, "内核与转发日志"),
-                new LinearLayout.LayoutParams(0, -2, 1f));
-        TextView toggle = Ui.text(this, "最近 6 行", 11, Ui.color(this, R.color.primary), false);
-        toggle.setPadding(Ui.dp(this, 6), Ui.dp(this, 4), Ui.dp(this, 6), Ui.dp(this, 4));
-        toggle.setOnClickListener(v -> {
-            logExpanded = !logExpanded;
-            toggle.setText(logExpanded ? "收起" : "最近 6 行");
-            ViewGroup.LayoutParams lp = logScroll.getLayoutParams();
-            lp.height = Ui.dp(this, logExpanded ? 280 : 84);
-            logScroll.setLayoutParams(lp);
-            refreshStatus();
-        });
-        logHead.addView(toggle);
-        TextView clear = Ui.text(this, "清空", 11, Ui.color(this, R.color.sub), false);
-        clear.setPadding(Ui.dp(this, 6), Ui.dp(this, 4), 0, Ui.dp(this, 4));
-        clear.setOnClickListener(v -> ProxyService.clearLogs());
-        logHead.addView(clear);
-        logCard.addView(logHead);
 
-        logBox = Ui.column(this);
-        logBox.setPadding(0, Ui.dp(this, 8), 0, 0);
-        tvLog = Ui.text(this, "", 11, Ui.color(this, R.color.logtext), false);
-        tvLog.setTypeface(Typeface.MONOSPACE);
-        tvLog.setPadding(Ui.dp(this, 10), Ui.dp(this, 8), Ui.dp(this, 10), Ui.dp(this, 8));
-        tvLog.setTextIsSelectable(true);
-        logScroll = new ScrollView(this);
-        logScroll.setBackground(Ui.bg(this, R.drawable.logbg));
-        logScroll.setVerticalScrollBarEnabled(false);
-        logScroll.addView(tvLog);
-        logBox.addView(logScroll, new LinearLayout.LayoutParams(-1, Ui.dp(this, 84)));
-        logCard.addView(logBox);
 
-        LinearLayout copyRow = Ui.row(this);
-        copyRow.setPadding(0, Ui.dp(this, 8), 0, 0);
-        Button copyLog = Ui.ghost(this, "复制日志");
-        Button copyDiag = Ui.ghost(this, "复制诊断");
-        LinearLayout.LayoutParams cr1 = new LinearLayout.LayoutParams(0, -2, 1f);
-        cr1.rightMargin = Ui.dp(this, 8);
-        copyRow.addView(copyLog, cr1);
-        copyRow.addView(copyDiag, new LinearLayout.LayoutParams(0, -2, 1f));
-        copyLog.setOnClickListener(v -> {
-            copyToClipboard("meeko-log", logText());
-            Ui.toast(this, "日志已复制");
-        });
-        copyDiag.setOnClickListener(v -> {
-            copyToClipboard("meeko-diag", ProxyService.diagnostics(this));
-            Ui.toast(this, "诊断信息已复制");
-        });
-        logCard.addView(copyRow);
-        rootEasy.addView(logCard);
     }
 
     private void buildSetPage() {
@@ -310,6 +265,60 @@ public class MainActivity extends Activity {
                 UpdateManager.autoCheck(this), (b, checked) -> UpdateManager.setAutoCheck(this, checked)));
         rootMine.addView(upCard);
 
+        // 运行日志（默认最近 6 行）
+        rootMine.addView(Ui.sectionTitle(this, "运行日志"));
+        LinearLayout logCard = Ui.card(this);
+        LinearLayout logHead = Ui.row(this);
+        logHead.addView(Ui.title(this, "内核与转发日志"),
+                new LinearLayout.LayoutParams(0, -2, 1f));
+        TextView toggle = Ui.text(this, "最近 6 行", 11, Ui.color(this, R.color.primary), false);
+        toggle.setPadding(Ui.dp(this, 6), Ui.dp(this, 4), Ui.dp(this, 6), Ui.dp(this, 4));
+        toggle.setOnClickListener(v -> {
+            logExpanded = !logExpanded;
+            toggle.setText(logExpanded ? "收起" : "最近 6 行");
+            ViewGroup.LayoutParams lp = logScroll.getLayoutParams();
+            lp.height = Ui.dp(this, logExpanded ? 280 : 84);
+            logScroll.setLayoutParams(lp);
+            refreshStatus();
+        });
+        logHead.addView(toggle);
+        TextView clear = Ui.text(this, "清空", 11, Ui.color(this, R.color.sub), false);
+        clear.setPadding(Ui.dp(this, 6), Ui.dp(this, 4), 0, Ui.dp(this, 4));
+        clear.setOnClickListener(v -> ProxyService.clearLogs());
+        logHead.addView(clear);
+        logCard.addView(logHead);
+
+        logBox = Ui.column(this);
+        logBox.setPadding(0, Ui.dp(this, 8), 0, 0);
+        tvLog = Ui.text(this, "", 11, Ui.color(this, R.color.logtext), false);
+        tvLog.setTypeface(Typeface.MONOSPACE);
+        tvLog.setPadding(Ui.dp(this, 10), Ui.dp(this, 8), Ui.dp(this, 10), Ui.dp(this, 8));
+        tvLog.setTextIsSelectable(true);
+        logScroll = new ScrollView(this);
+        logScroll.setBackground(Ui.bg(this, R.drawable.logbg));
+        logScroll.setVerticalScrollBarEnabled(false);
+        logScroll.addView(tvLog);
+        logBox.addView(logScroll, new LinearLayout.LayoutParams(-1, Ui.dp(this, 84)));
+        logCard.addView(logBox);
+
+        LinearLayout copyRow = Ui.row(this);
+        copyRow.setPadding(0, Ui.dp(this, 8), 0, 0);
+        Button copyLog = Ui.ghost(this, "复制日志");
+        Button copyDiag = Ui.ghost(this, "复制诊断");
+        LinearLayout.LayoutParams cr1 = new LinearLayout.LayoutParams(0, -2, 1f);
+        cr1.rightMargin = Ui.dp(this, 8);
+        copyRow.addView(copyLog, cr1);
+        copyRow.addView(copyDiag, new LinearLayout.LayoutParams(0, -2, 1f));
+        copyLog.setOnClickListener(v -> {
+            copyToClipboard("meeko-log", logText());
+            Ui.toast(this, "日志已复制");
+        });
+        copyDiag.setOnClickListener(v -> {
+            copyToClipboard("meeko-diag", ProxyService.diagnostics(this));
+            Ui.toast(this, "诊断信息已复制");
+        });
+        logCard.addView(copyRow);
+        rootMine.addView(logCard);
         rootMine.addView(Ui.sectionTitle(this, "使用说明"));
         LinearLayout helpCard = Ui.card(this);
         TextView help = Ui.sub(this, "1. EasyTier 页：先填网络组（网络名称、网络密钥、初始节点），点右侧「启动」。\n\n"
@@ -386,6 +395,7 @@ public class MainActivity extends Activity {
         public void run() {
             refreshStatus();
             refreshGroups();
+            refreshPeers();
             handler.postDelayed(this, 1000);
         }
     };
@@ -418,6 +428,55 @@ public class MainActivity extends Activity {
             tvLog.setText(sb.toString());
             logScroll.post(() -> logScroll.fullScroll(View.FOCUS_DOWN));
         }
+    }
+
+    /** 节点信息：本机 + 其他客户端（飞牛/iStoreOS/服务器…） */
+    private void refreshPeers() {
+        List<ProxyService.PeerInfo> list = ProxyService.peers();
+        String sig = ProxyService.peerSignature() + "#" + list.size();
+        if (sig.equals(lastPeerSig)) return;
+        lastPeerSig = sig;
+        peerBox.removeAllViews();
+        if (list.isEmpty()) {
+            TextView empty = Ui.sub(this, "暂无节点信息。点「启动」组网成功后，这里会列出网络里的所有客户端"
+                    + "（虚拟IP、主机名、路由、协议、延迟、上下行、丢包、NAT、内核版本）。");
+            peerBox.addView(empty);
+            return;
+        }
+        boolean first = true;
+        for (ProxyService.PeerInfo pi : list) {
+            if (!first) peerBox.addView(Ui.divider(this));
+            first = false;
+            LinearLayout row = Ui.column(this);
+            row.setPadding(0, Ui.dp(this, 6), 0, Ui.dp(this, 6));
+
+            LinearLayout titleRow = Ui.row(this);
+            View dot = new View(this);
+            dot.setBackground(Ui.bg(this, R.drawable.dot_on));
+            LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(Ui.dp(this, 9), Ui.dp(this, 9));
+            dlp.rightMargin = Ui.dp(this, 8);
+            titleRow.addView(dot, dlp);
+            titleRow.addView(Ui.text(this, (pi.name.isEmpty() ? "未命名节点" : pi.name)
+                    + (pi.local ? "（本机）" : ""), 14, Ui.color(this, R.color.text), true),
+                    new LinearLayout.LayoutParams(0, -2, 1f));
+            titleRow.addView(Ui.text(this, pi.ipv4, 12, Ui.color(this, R.color.primary), true));
+            row.addView(titleRow);
+
+            TextView l2 = Ui.sub(this, "路由 " + dash(pi.cost) + " · 延迟 " + dash(pi.lat) + " ms · 丢包 "
+                    + dash(pi.loss) + " · 协议 " + dash(pi.proto));
+            l2.setPadding(0, Ui.dp(this, 3), 0, 0);
+            row.addView(l2);
+
+            TextView l3 = Ui.sub(this, "上传 " + dash(pi.tx) + " · 下载 " + dash(pi.rx)
+                    + " · NAT " + dash(pi.nat) + " · 内核 " + dash(pi.version));
+            l3.setPadding(0, Ui.dp(this, 1), 0, 0);
+            row.addView(l3);
+            peerBox.addView(row);
+        }
+    }
+
+    private String dash(String v) {
+        return (v == null || v.isEmpty() || v.equals("-")) ? "—" : v;
     }
 
     private void refreshGroups() {
