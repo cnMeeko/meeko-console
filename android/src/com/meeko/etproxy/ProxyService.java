@@ -1,5 +1,6 @@
 package com.meeko.etproxy;
 
+import android.app.AlarmManager;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
@@ -7,7 +8,6 @@ import android.app.PendingIntent;
 import android.app.Service;
 import android.content.Context;
 import android.content.Intent;
-import android.content.SharedPreferences;
 import android.net.wifi.WifiManager;
 import android.os.Build;
 import android.os.IBinder;
@@ -25,33 +25,53 @@ import java.util.Enumeration;
 import java.util.List;
 
 /**
- * 前台服务：拉起内置 easytier-core（无 TUN，只开 SOCKS5），并启动 HTTP 动态端口代理。
+ * 前台服务：为每一组网络拉起一个内置 easytier-core（无 TUN，只开 SOCKS5），
+ * 再用本机 HTTP 代理把 /IP:端口/ 的请求按顺序经各实例的 SOCKS5 转发出去。
+ * 带看门狗：内核掉线自动重启；被系统杀后由闹钟/JobScheduler 拉回（可开关）。
  */
 public class ProxyService extends Service {
 
     public static final String ACTION_START = "com.meeko.etproxy.START";
     public static final String ACTION_STOP = "com.meeko.etproxy.STOP";
-    public static final String EXTRA_NET = "network_name";
-    public static final String EXTRA_SECRET = "network_secret";
-    public static final String EXTRA_PEER = "peer";
-    public static final String EXTRA_PORT = "ctrl_port";
+    public static final String ACTION_RESTART = "com.meeko.etproxy.RESTART";
 
-    private static final int SOCKS_PORT = 1080;
     private static final int NOTIFY_ID = 2001;
     private static final String CHANNEL = "meeko_proxy";
+    private static final String CHANNEL_LOW = "meeko_keepalive";
 
     private static final Object LOCK = new Object();
     private static final List<String> LOGS = new ArrayList<>();
-    private static volatile String statusText = "已停止";
-    private static volatile boolean running = false;
-    private static volatile String lanIp = "127.0.0.1";
-    private static volatile String virtualIp = "";
-    private static volatile int peerCount = -1;
+    private static final List<Session> SESSIONS = new ArrayList<>();
+    private static final List<NetState> NET_STATES = new ArrayList<>();
 
-    private Process etProcess;
+    private static volatile boolean running = false;
+    private static volatile String statusText = "已停止";
+    private static volatile String lanIp = "127.0.0.1";
+    private static volatile int ctrlPort = Profiles.DEFAULT_CTRL_PORT;
+
     private HttpProxy proxy;
     private PowerManager.WakeLock wakeLock;
     private WifiManager.WifiLock wifiLock;
+    private Thread watchdog;
+
+    /** 一组网络在内核里的运行态，供界面展示 */
+    public static class NetState {
+        public long id;
+        public String name = "";
+        public String virtualIp = "";
+        public int peers = -1;
+        public boolean alive = false;
+        public int restarts = 0;
+        public String lastError = "";
+    }
+
+    private static class Session {
+        Profile profile;
+        Process process;
+        long lastStart;
+        int restarts;
+        long nextAttempt;
+    }
 
     public static boolean isRunning() {
         return running;
@@ -65,12 +85,8 @@ public class ProxyService extends Service {
         return lanIp;
     }
 
-    public static String virtualIpText() {
-        return virtualIp;
-    }
-
-    public static int peerCountText() {
-        return peerCount;
+    public static int ctrlPort() {
+        return ctrlPort;
     }
 
     public static List<String> logs() {
@@ -79,10 +95,18 @@ public class ProxyService extends Service {
         }
     }
 
-    private static void addLog(String line) {
+    public static List<NetState> states() {
+        synchronized (LOCK) {
+            List<NetState> out = new ArrayList<>();
+            for (NetState s : NET_STATES) out.add(s);
+            return out;
+        }
+    }
+
+    static void addLog(String line) {
         synchronized (LOCK) {
             LOGS.add(line);
-            while (LOGS.size() > 300) LOGS.remove(0);
+            while (LOGS.size() > 400) LOGS.remove(0);
         }
     }
 
@@ -99,141 +123,325 @@ public class ProxyService extends Service {
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
-        if (intent != null && ACTION_STOP.equals(intent.getAction())) {
+        String action = intent != null ? intent.getAction() : null;
+
+        if (ACTION_STOP.equals(action)) {
+            Profiles.setLastRunning(this, false);
             stopAll();
+            KeepAliveJob.cancel(this);
+            stopForeground(true);
             stopSelf();
             return START_NOT_STICKY;
         }
-        String net = intent != null ? intent.getStringExtra(EXTRA_NET) : null;
-        String secret = intent != null ? intent.getStringExtra(EXTRA_SECRET) : null;
-        String peer = intent != null ? intent.getStringExtra(EXTRA_PEER) : null;
-        int port = intent != null ? intent.getIntExtra(EXTRA_PORT, 8666) : 8666;
-
-        if (net == null) {
-            SharedPreferences sp = getSharedPreferences("meeko", MODE_PRIVATE);
-            net = sp.getString("net", "");
-            secret = sp.getString("secret", "");
-            peer = sp.getString("peer", "");
-            port = sp.getInt("port", 8666);
-        }
 
         startForegroundSafely();
-        startAll(net, secret, peer, port);
+
+        if (ACTION_RESTART.equals(action)) {
+            addLog("收到重连指令");
+            stopAll();
+            startAll();
+            return START_STICKY;
+        }
+
+        if (running && ACTION_START.equals(action) && intent != null && !intent.getBooleanExtra("force", false)) {
+            return START_STICKY;
+        }
+
+        startAll();
         return START_STICKY;
     }
 
-    private void startAll(String net, String secret, String peer, int port) {
-        stopAll();
+    private void startAll() {
+        running = false;
+        stopWatchdog();
+        if (proxy != null) {
+            proxy.stop();
+            proxy = null;
+        }
+        stopSessions();
         lanIp = detectLanIp();
         HttpProxy.lanIp = lanIp;
+        ctrlPort = Profiles.ctrlPort(this);
         statusText = "启动中…";
-        addLog("本机局域网 IP: " + lanIp);
 
-        String binDir = getApplicationInfo().nativeLibraryDir;
-        String binPath = new File(binDir, "libeasytiercore.so").getAbsolutePath();
+        List<Profile> list = Profiles.enabled(this);
+        addLog("本机局域网 IP: " + lanIp + " · 启用网络 " + list.size() + " 组 · 控制端口 " + ctrlPort);
+
+        if (list.isEmpty()) {
+            statusText = "没有启用中的网络组";
+            addLog("请先添加并启用至少一组网络");
+            notifyStatus(statusText);
+            return;
+        }
+        if (ctrlPort <= 0 || ctrlPort > 65535) ctrlPort = Profiles.DEFAULT_CTRL_PORT;
+
+        synchronized (LOCK) {
+            NET_STATES.clear();
+        }
+        String binPath = new File(getApplicationInfo().nativeLibraryDir, "libeasytiercore.so").getAbsolutePath();
         if (!new File(binPath).exists()) {
-            // 32 位设备回退
-            binPath = new File(binDir, "libeasytiercore.so").getAbsolutePath();
-        }
-
-        List<String> cmd = new ArrayList<>();
-        cmd.add(binPath);
-        cmd.add("--network-name");
-        cmd.add(net);
-        if (secret != null && !secret.isEmpty()) {
-            cmd.add("--network-secret");
-            cmd.add(secret);
-        }
-        if (peer != null && !peer.isEmpty()) {
-            for (String p : peer.split(",")) {
-                String q = p.trim();
-                if (q.isEmpty()) continue;
-                cmd.add("--peers");
-                cmd.add(q.contains("://") ? q : "tcp://" + q);
-            }
-        }
-        cmd.add("--no-tun");
-        cmd.add("true");
-        cmd.add("--ipv4");
-        cmd.add("10.126.126.126");
-        cmd.add("--socks5");
-        cmd.add(String.valueOf(SOCKS_PORT));
-        cmd.add("--listeners");
-        cmd.add("udp://0.0.0.0:11010");
-        cmd.add("--instance-name");
-        cmd.add("meeko-android");
-        cmd.add("--multi-thread");
-        cmd.add("true");
-        cmd.add("--hostname");
-        cmd.add(sanitize(Build.MODEL));
-
-        addLog("启动内核: " + String.join(" ", cmd));
-        try {
-            ProcessBuilder pb = new ProcessBuilder(cmd);
-            pb.directory(getFilesDir());
-            pb.redirectErrorStream(true);
-            etProcess = pb.start();
-        } catch (Exception e) {
-            addLog("内核启动失败: " + e);
-            statusText = "内核启动失败";
+            addLog("内核文件缺失: " + binPath);
+            statusText = "内核缺失，安装包不完整";
+            notifyStatus(statusText);
             return;
         }
 
-        final Process p = etProcess;
-        Thread reader = new Thread(() -> {
-            BufferedReader r = new BufferedReader(new InputStreamReader(p.getInputStream()));
-            try {
-                String line;
-                while ((line = r.readLine()) != null) {
-                    addLog(line);
-                    parseLine(line);
+        List<Session> created = new ArrayList<>();
+        java.util.Set<Integer> usedPorts = new java.util.HashSet<>();
+        for (Profile p0 : list) {
+            Profile p = p0.copy();
+            // 多组同时监听会抢同一个端口，冲突的组自动改为「不监听，只主动出站」
+            if (p.listenPort > 0) {
+                if (!usedPorts.add(p.listenPort)) {
+                    addLog("[" + p.title() + "] 监听端口 " + p.listenPort + " 已被其他组占用，本组改为仅出站");
+                    p.listenPort = 0;
                 }
-            } catch (Exception ignored) {
             }
-            if (running) {
-                statusText = "内核已退出";
-                addLog("内核进程结束，请检查网络名称/密钥/节点是否正确");
+            NetState st = new NetState();
+            st.id = p.id;
+            st.name = p.title();
+            synchronized (LOCK) {
+                NET_STATES.add(st);
             }
-        }, "easytier-log");
-        reader.setDaemon(true);
-        reader.start();
+            Session s = new Session();
+            s.profile = p;
+            created.add(s);
+            launch(s, binPath, st);
+        }
+        synchronized (LOCK) {
+            SESSIONS.clear();
+            SESSIONS.addAll(created);
+        }
 
+        int[] socksPorts = new int[created.size()];
+        for (int i = 0; i < created.size(); i++) socksPorts[i] = created.get(i).profile.socksPort;
         try {
-            proxy = new HttpProxy(port, SOCKS_PORT, ProxyService::addLog);
+            proxy = new HttpProxy(ctrlPort, socksPorts, ProxyService::addLog);
             proxy.start();
         } catch (Exception e) {
-            addLog("代理端口启动失败: " + e.getMessage());
-            statusText = "控制端口 " + port + " 启动失败";
+            addLog("控制端口启动失败: " + e.getMessage());
+            statusText = "控制端口 " + ctrlPort + " 被占用，换一个端口试试";
+            notifyStatus(statusText);
             return;
         }
 
         running = true;
-        statusText = "运行中 · 控制端口 " + port + " · 局域网 " + lanIp;
-        addLog("转发地址示例: http://" + lanIp + ":" + port + "/192.168.3.3:80");
+        Profiles.setLastRunning(this, true);
+        rebuildStatus();
         acquireLocks();
+        startWatchdog();
         notifyStatus(statusText);
+        KeepAliveJob.schedule(this);
+        KeepAliveReceiver.schedule(this);
+        addLog("转发地址示例: http://" + lanIp + ":" + ctrlPort + "/192.168.3.3:80");
     }
 
-    private void parseLine(String line) {
-        // 从内核日志里抓虚拟 IP 与邻居数量，用于界面展示
-        if (line.contains("dhcp ip changed")) {
-            int i = line.indexOf("new=Some(");
-            if (i > 0) {
-                String s = line.substring(i + "new=Some(".length());
-                int j = s.indexOf('/');
-                if (j > 0) virtualIp = s.substring(0, j);
-            }
-        } else if (line.contains("peer added")) {
-            peerCount = peerCount < 0 ? 1 : peerCount + 1;
+    private void launch(Session s, String binPath, NetState st) {
+        Profile p = s.profile;
+        List<String> cmd = new ArrayList<>();
+        cmd.add(binPath);
+        cmd.add("--network-name");
+        cmd.add(p.networkName.trim());
+        if (p.secret != null && !p.secret.trim().isEmpty()) {
+            cmd.add("--network-secret");
+            cmd.add(p.secret.trim());
         }
-        if (virtualIp.isEmpty()) {
-            int k = line.indexOf("ipv4=");
-            if (k > 0) {
+        List<String> peers = p.peerList();
+        if (!peers.isEmpty()) {
+            cmd.add("--peers");
+            cmd.add(String.join(",", peers));
+        }
+        cmd.add("--no-tun");
+        cmd.add("true");
+        cmd.add("--socks5");
+        cmd.add(String.valueOf(p.socksPort));
+        cmd.add("--rpc-portal");
+        cmd.add("127.0.0.1:" + p.rpcPort);
+        if (p.ipv4 != null && !p.ipv4.trim().isEmpty()) {
+            cmd.add("--ipv4");
+            cmd.add(p.ipv4.trim());
+        } else {
+            cmd.add("--dhcp");
+            cmd.add("true");
+        }
+        List<String> subs = p.subnetList();
+        if (!subs.isEmpty()) {
+            cmd.add("--proxy-networks");
+            cmd.add(String.join(",", subs));
+        }
+        if (p.listenPort > 0 && p.listenPort <= 65535) {
+            cmd.add("--listeners");
+            cmd.add("udp://0.0.0.0:" + p.listenPort + ",tcp://0.0.0.0:" + p.listenPort);
+        }
+        if (p.mtu > 0) {
+            cmd.add("--mtu");
+            cmd.add(String.valueOf(p.mtu));
+        }
+        cmd.add("--instance-name");
+        cmd.add(sanitize(p.title()) + "-" + p.id);
+        cmd.add("--hostname");
+        cmd.add(sanitize(Build.MODEL));
+        cmd.add("--multi-thread");
+        cmd.add(String.valueOf(p.multiThread));
+        if (p.privateMode) {
+            cmd.add("--private-mode");
+            cmd.add("true");
+        }
+        if (p.latencyFirst) {
+            cmd.add("--latency-first");
+            cmd.add("true");
+        }
+        if (!p.enableP2p) {
+            cmd.add("--disable-p2p");
+            cmd.add("true");
+        }
+        List<String> exits = exitNodeList(p.exitNodes);
+        if (!exits.isEmpty()) {
+            cmd.add("--exit-nodes");
+            cmd.add(String.join(",", exits));
+        }
+        if (p.enableExitNode) {
+            cmd.add("--enable-exit-node");
+            cmd.add("true");
+        }
+        if (p.disableEncryption) {
+            cmd.add("--disable-encryption");
+            cmd.add("true");
+        }
+        if (p.p2pOnly) {
+            cmd.add("--p2p-only");
+            cmd.add("true");
+        }
+
+        addLog("[" + p.title() + "] 启动: " + String.join(" ", cmd));
+        try {
+            ProcessBuilder pb = new ProcessBuilder(cmd);
+            pb.directory(getFilesDir());
+            pb.redirectErrorStream(true);
+            s.process = pb.start();
+            s.lastStart = System.currentTimeMillis();
+            st.alive = true;
+            pipe(s, st);
+        } catch (Exception e) {
+            addLog("[" + p.title() + "] 内核启动失败: " + e);
+            st.alive = false;
+            st.lastError = String.valueOf(e.getMessage());
+        }
+    }
+
+    private void pipe(Session s, NetState st) {
+        final Process proc = s.process;
+        final Profile p = s.profile;
+        Thread t = new Thread(() -> {
+            try {
+                BufferedReader r = new BufferedReader(new InputStreamReader(proc.getInputStream()));
+                String line;
+                while ((line = r.readLine()) != null) {
+                    addLog("[" + p.title() + "] " + line);
+                    parseLine(line, st);
+                }
+            } catch (Exception ignored) {
+            }
+            if (running) {
+                st.alive = false;
+                addLog("[" + p.title() + "] 内核退出（看门狗会自动重连）");
+                rebuildStatus();
+            }
+        }, "et-log-" + p.id);
+        t.setDaemon(true);
+        t.start();
+    }
+
+    private void parseLine(String line, NetState st) {
+        try {
+            if (line.contains("dhcp ip changed")) {
+                int i = line.indexOf("new=Some(");
+                if (i > 0) {
+                    String s = line.substring(i + "new=Some(".length());
+                    int j = s.indexOf('/');
+                    st.virtualIp = j > 0 ? s.substring(0, j) : s;
+                }
+            } else if (line.contains("ipv4=")) {
+                int k = line.indexOf("ipv4=");
                 String s = line.substring(k + 5);
                 int e = s.indexOf(' ');
-                virtualIp = e > 0 ? s.substring(0, e) : s;
+                String v = e > 0 ? s.substring(0, e) : s;
+                if (!v.isEmpty() && !st.virtualIp.equals(v)) st.virtualIp = v;
             }
+            if (line.contains("peer added")) {
+                st.peers = st.peers < 0 ? 1 : st.peers + 1;
+            } else if (line.contains("peer removed")) {
+                if (st.peers > 0) st.peers--;
+            }
+        } catch (Exception ignored) {
         }
+    }
+
+    private void startWatchdog() {
+        stopWatchdog();
+        watchdog = new Thread(() -> {
+            String binPath = new File(getApplicationInfo().nativeLibraryDir, "libeasytiercore.so").getAbsolutePath();
+            while (running) {
+                try {
+                    Thread.sleep(3000);
+                } catch (InterruptedException e) {
+                    return;
+                }
+                if (!running) return;
+                if (!Profiles.keepAlive(ProxyService.this)) continue;
+                List<Session> snapshot;
+                synchronized (LOCK) {
+                    snapshot = new ArrayList<>(SESSIONS);
+                }
+                long now = System.currentTimeMillis();
+                for (Session s : snapshot) {
+                    if (!running) return;
+                    NetState st = stateOf(s.profile.id);
+                    if (s.process != null && s.process.isAlive()) continue;
+                    if (st != null) st.alive = false;
+                    if (now < s.nextAttempt) continue;
+                    s.restarts++;
+                    int backoff = (int) Math.min(30, 2 + s.restarts * 3);
+                    s.nextAttempt = now + backoff * 1000L;
+                    addLog("[重连] " + s.profile.title() + " 第 " + s.restarts + " 次重启，退避 " + backoff + "s");
+                    launch(s, binPath, st != null ? st : new NetState());
+                    if (st != null) st.restarts = s.restarts;
+                }
+                rebuildStatus();
+            }
+        }, "et-watchdog");
+        watchdog.setDaemon(true);
+        watchdog.start();
+    }
+
+    private NetState stateOf(long id) {
+        synchronized (LOCK) {
+            for (NetState s : NET_STATES) if (s.id == id) return s;
+        }
+        return null;
+    }
+
+    private void stopWatchdog() {
+        Thread t = watchdog;
+        watchdog = null;
+        if (t != null) t.interrupt();
+    }
+
+    private void rebuildStatus() {
+        if (!running) return;
+        List<NetState> st = states();
+        int aliveCount = 0;
+        StringBuilder sb = new StringBuilder();
+        for (NetState s : st) {
+            if (s.alive) aliveCount++;
+            if (sb.length() > 0) sb.append(" · ");
+            sb.append(s.name).append(s.alive ? "✓" : "×");
+            if (!s.virtualIp.isEmpty()) sb.append(" ").append(s.virtualIp);
+            if (s.peers > 0) sb.append(" 节点").append(s.peers);
+        }
+        statusText = aliveCount + "/" + st.size() + " 组在线 · 端口 " + ctrlPort + " · " + lanIp
+                + (sb.length() > 0 ? " · " + sb : "");
+        notifyStatus(statusText);
     }
 
     @SuppressWarnings("deprecation")
@@ -243,11 +451,15 @@ public class ProxyService extends Service {
             wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "meeko:proxy");
             wakeLock.setReferenceCounted(false);
             wakeLock.acquire();
+        } catch (Exception e) {
+            addLog("获取 CPU 锁失败: " + e.getMessage());
+        }
+        try {
             WifiManager wm = (WifiManager) getApplicationContext().getSystemService(Context.WIFI_SERVICE);
-            wifiLock = wm.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "meeko:proxy");
+            wifiLock = wm.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "meeko:wifi");
             wifiLock.acquire();
         } catch (Exception e) {
-            addLog("获取休眠锁失败: " + e.getMessage());
+            addLog("获取 WiFi 锁失败: " + e.getMessage());
         }
     }
 
@@ -264,22 +476,35 @@ public class ProxyService extends Service {
         wifiLock = null;
     }
 
+    private void stopSessions() {
+        synchronized (LOCK) {
+            for (Session s : SESSIONS) {
+                if (s.process != null) {
+                    try {
+                        s.process.destroy();
+                    } catch (Exception ignored) {
+                    }
+                }
+            }
+            SESSIONS.clear();
+        }
+    }
+
     private void stopAll() {
         running = false;
+        stopWatchdog();
         if (proxy != null) {
             proxy.stop();
             proxy = null;
         }
-        if (etProcess != null) {
-            etProcess.destroy();
-            etProcess = null;
-        }
+        stopSessions();
         releaseLocks();
         statusText = "已停止";
         addLog("已停止");
-        virtualIp = "";
-        peerCount = -1;
         notifyStatus(statusText);
+        synchronized (LOCK) {
+            NET_STATES.clear();
+        }
     }
 
     @Override
@@ -288,35 +513,95 @@ public class ProxyService extends Service {
         super.onDestroy();
     }
 
+    @Override
+    public void onTaskRemoved(Intent rootIntent) {
+        // 用户在最近任务里划掉 App：仍按保活开关决定是否拉回
+        if (Profiles.lastRunning(this) && Profiles.keepAlive(this)) {
+            KeepAliveReceiver.schedule(this, 3000);
+        }
+        super.onTaskRemoved(rootIntent);
+    }
+
     private void startForegroundSafely() {
         NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
         if (Build.VERSION.SDK_INT >= 26) {
             NotificationChannel ch = new NotificationChannel(CHANNEL, "转发服务", NotificationManager.IMPORTANCE_LOW);
+            ch.setShowBadge(false);
             nm.createNotificationChannel(ch);
+            NotificationChannel low = new NotificationChannel(CHANNEL_LOW, "保活提醒", NotificationManager.IMPORTANCE_MIN);
+            nm.createNotificationChannel(low);
         }
+        Notification n = buildNotification(statusText);
+        if (Build.VERSION.SDK_INT >= 29) {
+            startForeground(NOTIFY_ID, n, android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
+        } else {
+            startForeground(NOTIFY_ID, n);
+        }
+    }
+
+    private Notification buildNotification(String text) {
         Intent open = new Intent(this, MainActivity.class);
+        open.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
         PendingIntent pi = PendingIntent.getActivity(this, 0, open,
                 Build.VERSION.SDK_INT >= 23 ? PendingIntent.FLAG_IMMUTABLE : 0);
-        Notification.Builder b = Build.VERSION.SDK_INT >= 26 ? new Notification.Builder(this, CHANNEL) : new Notification.Builder(this);
-        b.setContentTitle("Meeko 转发运行中")
-                .setContentText(statusText)
+
+        Intent stop = new Intent(this, ProxyService.class).setAction(ACTION_STOP);
+        PendingIntent ps = PendingIntent.getService(this, 1, stop,
+                Build.VERSION.SDK_INT >= 23 ? PendingIntent.FLAG_IMMUTABLE : 0);
+
+        Intent restart = new Intent(this, ProxyService.class).setAction(ACTION_RESTART);
+        PendingIntent pr = PendingIntent.getService(this, 2, restart,
+                Build.VERSION.SDK_INT >= 23 ? PendingIntent.FLAG_IMMUTABLE : 0);
+
+        Notification.Builder b = Build.VERSION.SDK_INT >= 26
+                ? new Notification.Builder(this, CHANNEL) : new Notification.Builder(this);
+        b.setContentTitle("Meeko 转发" + (running ? "运行中" : "已停止"))
+                .setContentText(text)
                 .setSmallIcon(android.R.drawable.stat_sys_upload)
-                .setOngoing(true)
-                .setContentIntent(pi);
-        startForeground(NOTIFY_ID, b.build());
+                .setOngoing(running)
+                .setOnlyAlertOnce(true)
+                .setContentIntent(pi)
+                .setShowWhen(false);
+        if (running) b.addAction(new Notification.Action.Builder(
+                android.R.drawable.ic_menu_rotate, "重连", pr).build());
+        b.addAction(new Notification.Action.Builder(
+                android.R.drawable.ic_menu_close_clear_cancel, "停止", ps).build());
+        return b.build();
     }
 
     private void notifyStatus(String text) {
         try {
             NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
-            Notification.Builder b = Build.VERSION.SDK_INT >= 26 ? new Notification.Builder(this, CHANNEL) : new Notification.Builder(this);
-            b.setContentTitle("Meeko 转发" + (running ? "运行中" : "已停止"))
-                    .setContentText(text)
-                    .setSmallIcon(android.R.drawable.stat_sys_upload)
-                    .setOngoing(running);
-            nm.notify(NOTIFY_ID, b.build());
+            nm.notify(NOTIFY_ID, buildNotification(text));
         } catch (Exception ignored) {
         }
+    }
+
+    /** 出口节点参数只吃虚拟 IP，用户随手写的 tcp://x:port 也兼容成 IP */
+    private static List<String> exitNodeList(String raw) {
+        List<String> out = new ArrayList<>();
+        if (raw == null) return out;
+        for (String part : raw.split("[,，;；\\n\\s]+")) {
+            String q = part.trim();
+            if (q.isEmpty()) continue;
+            q = q.replaceAll("^[A-Za-z0-9]+://", "");
+            if (q.contains(":")) q = q.substring(0, q.indexOf(':'));
+            if (!q.isEmpty() && q.matches("[0-9.]+")) out.add(q);
+        }
+        return out;
+    }
+
+    /** 把逗号/空格分隔的地址切成列表，缺协议的补默认协议 */
+    private static List<String> splitList(String raw, String defaultScheme) {
+        List<String> out = new ArrayList<>();
+        if (raw == null) return out;
+        for (String part : raw.split("[,，;；\\n\\s]+")) {
+            String q = part.trim();
+            if (q.isEmpty()) continue;
+            if (!q.contains("://")) q = defaultScheme + q;
+            out.add(q);
+        }
+        return out;
     }
 
     static String sanitize(String s) {

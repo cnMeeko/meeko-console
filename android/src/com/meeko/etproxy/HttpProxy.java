@@ -37,14 +37,19 @@ public class HttpProxy {
     private static final Pattern HOSTPORT = Pattern.compile("^[A-Za-z0-9._\\-]+(:[0-9]{1,5})?$");
 
     private final int port;
-    private final int socksPort;
+    private final int[] socksPorts;
     private final Log log;
     private volatile ServerSocket server;
     private volatile boolean running;
 
     public HttpProxy(int port, int socksPort, Log log) {
+        this(port, new int[]{socksPort}, log);
+    }
+
+    /** 多条网络时按顺序尝试每个 EasyTier 实例的 SOCKS5 端口，谁先连上就用谁。 */
+    public HttpProxy(int port, int[] socksPorts, Log log) {
         this.port = port;
-        this.socksPort = socksPort;
+        this.socksPorts = socksPorts == null ? new int[0] : socksPorts;
         this.log = log;
     }
 
@@ -267,7 +272,21 @@ public class HttpProxy {
 
     /** 通过 EasyTier 的 SOCKS5 建立到目标的 TCP 连接；socksPort<=0 时直连。 */
     public Socket connect(String host, int port) throws IOException {
-        if (socksPort <= 0) return direct(host, port);
+        if (socksPorts.length == 0) return direct(host, port);
+        IOException last = null;
+        for (int sp : socksPorts) {
+            if (sp <= 0) continue;
+            try {
+                return socksConnect(sp, host, port);
+            } catch (IOException e) {
+                last = e;
+            }
+        }
+        if (last != null) throw last;
+        return direct(host, port);
+    }
+
+    private Socket socksConnect(int socksPort, String host, int port) throws IOException {
         Socket s = new Socket();
         s.connect(new InetSocketAddress("127.0.0.1", socksPort), 5000);
         s.setSoTimeout(15000);

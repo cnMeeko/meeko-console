@@ -1,32 +1,30 @@
 # Meeko 转发（Android）
 
-只有两个功能：EasyTier 组网 + 动态端口代理。
+一个 App 只做两件事：**EasyTier 组网** + **动态端口转发**，和飞牛 meeko-console 的转发逻辑同款。
 
-## 用法
+## 能力
 
-1. 打开 App，填网络名称、网络密钥、初始节点（可留空），控制端口默认 **8666**；
-2. 点「启动」，保持前台服务（锁屏时允许后台运行）；
-3. 电脑和手机在同一 WiFi，浏览器访问：
+- 多组网络并存：每组独立显示名称、网络名称、网络密钥、初始节点，自动分配独立本地 SOCKS5 端口与 RPC 端口。
+- 网络参数覆盖 EasyTier CLI：peers / ipv4 / dhcp / proxy-networks（子网代理）/ listeners（监听端口）/ mtu /
+  multi-thread / private-mode / latency-first / disable-p2p / p2p-only / exit-nodes / enable-exit-node / disable-encryption。
+- 转发层：`http://手机IP:控制端口/目标IP:端口/路径`，另可把手机当 HTTP 代理（含 CONNECT，能上 HTTPS）。
+  多组网络时按顺序尝试各自的 SOCKS5，哪组通就走哪组。
+- 前台服务 + 常驻通知（重连 / 停止两个动作）；PARTIAL_WAKE_LOCK + 高性能 WifiLock；
+  看门狗 3 秒巡检，内核掉线自动重启（指数退避，最多 30 秒）；
+  被划掉任务后用 AlarmManager + JobScheduler 定时拉回；开机 / 应用更新自启；一键申请电池优化白名单。
+- 不建 TUN、不申请 VpnService，所以不需要 VPN 授权，也不影响手机其他 App 的网络。
 
-```
-http://<手机IP>:8666/192.168.3.3:80
-```
+## 使用
 
-手机上也可以当 HTTP 代理用：电脑代理设置填 `<手机IP>` + 端口 `8666`，之后照常访问虚拟网络里的地址。
-
-## 实现
-
-- 内置 `easytier-core` 静态二进制（`libs/libeasytiercore.so`，arm64-v8a / armeabi-v7a 各一份，安装时由系统释放到 native lib 目录后执行），参数：`--no-tun true --ipv4 10.126.126.126 --socks5 1080 --listeners udp://0.0.0.0:11010`，不创建 TUN，不需要 VpnService 权限；
-- 转发由纯 Java 的 HTTP 代理实现（`HttpProxy.java`），出站连接走本机 `127.0.0.1:1080` 的 EasyTier SOCKS5，目标地址从路径里解析，所以任意 `IP:端口` 都能转发，浏览器跳转会改写成前缀形式；
-- `ProxyService` 是前台服务，持有 WakeLock/WiFiLock，日志回显在内置日志区（最近 300 行）。
+1. 添加网络组：显示名称（对外显示用）、网络名称、网络密钥、初始节点（可留空）。
+2. 控制端口默认 8666（浏览器禁用 6665-6669 等端口，别用）。
+3. 启动后，同网段电脑访问 `http://手机IP:8666/192.168.3.3:80`。
 
 ## 构建（无 Gradle）
 
-需要 JDK 17 + Android SDK（build-tools 34、platform android-34）：
-
-```sh
-SDK=/opt/android-sdk ./build.sh
-# 产物 dist/meeko-etproxy_<版本>.apk
+```
+./build.sh
 ```
 
-`build.sh` 依次执行 aapt2 → javac → d8 → 塞入 dex 与内核二进制 → zipalign → apksigner（首次会生成 `meeko.keystore`）。
+依赖：`aapt2` / `javac(17)` / `d8` / `zipalign` / `apksigner`，SDK 默认 `/opt/android-sdk`（build-tools 34.0.0）。
+签名用仓库根目录外的 `meeko.keystore`（口令 `meeko123`，alias `meeko`），首次构建自动生成。

@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="primary">#2F6BFF</color>
+    <color name="primary_dark">#1E4FD8</color>
+    <color name="bg">#F3F4F7</color>
+    <color name="card">#FFFFFF</color>
+    <color name="text">#12141A</color>
+    <color name="sub">#6B7280</color>
+    <color name="line">#E6E8EE</color>
+    <color name="ok">#12A150</color>
+    <color name="bad">#E5484D</color>
+    <color name="warn">#F59E0B</color>
+    <color name="inputbg">#F7F8FA</color>
+    <color name="logbg">#0E1116</color>
+    <color name="logtext">#B7E3C8</color>
+</resources>
