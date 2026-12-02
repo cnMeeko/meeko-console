@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.meeko.etproxy"
-    android:versionCode="3"
-    android:versionName="1.1.0">
+    android:versionCode="4"
+    android:versionName="1.2.0">
 
     <uses-sdk android:minSdkVersion="21" android:targetSdkVersion="34"/>
 
@@ -16,10 +16,12 @@
     <uses-permission android:name="android.permission.WAKE_LOCK"/>
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"/>
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
 
     <application
-        android:label="Meeko 转发"
+        android:label="EasyTier面板"
         android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher_round"
         android:allowBackup="false"
         android:extractNativeLibs="true"
         android:usesCleartextTraffic="true"
@@ -29,7 +31,7 @@
             android:name=".MainActivity"
             android:exported="true"
             android:configChanges="orientation|screenSize|keyboardHidden"
-            android:label="Meeko 转发"
+            android:label="EasyTier面板"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>
@@ -60,6 +62,12 @@
                 <action android:name="com.meeko.etproxy.KEEPALIVE"/>
             </intent-filter>
         </receiver>
+
+        <provider
+            android:name=".ApkProvider"
+            android:authorities="com.meeko.etproxy.updates"
+            android:exported="false"
+            android:grantUriPermissions="true"/>
 
         <receiver
             android:name=".BootReceiver"

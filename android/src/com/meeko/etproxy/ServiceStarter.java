@@ -65,7 +65,7 @@ public class ServiceStarter {
                     Build.VERSION.SDK_INT >= 23 ? PendingIntent.FLAG_IMMUTABLE : 0);
             Notification.Builder b = Build.VERSION.SDK_INT >= 26
                     ? new Notification.Builder(context, ch) : new Notification.Builder(context);
-            b.setContentTitle("Meeko 转发已中断")
+            b.setContentTitle("EasyTier面板转发已中断")
                     .setContentText("点一下重新启动转发（系统限制了后台启动）")
                     .setSmallIcon(android.R.drawable.stat_notify_sync)
                     .setAutoCancel(true)

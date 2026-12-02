@@ -555,7 +555,7 @@ public class ProxyService extends Service {
 
         Notification.Builder b = Build.VERSION.SDK_INT >= 26
                 ? new Notification.Builder(this, CHANNEL) : new Notification.Builder(this);
-        b.setContentTitle("Meeko 转发" + (running ? "运行中" : "已停止"))
+        b.setContentTitle("EasyTier面板" + (running ? " · 运行中" : " · 已停止"))
                 .setContentText(text)
                 .setSmallIcon(android.R.drawable.stat_sys_upload)
                 .setOngoing(running)

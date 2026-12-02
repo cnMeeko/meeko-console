@@ -31,7 +31,10 @@ public class MainActivity extends Activity {
     private LinearLayout groupBox, logBox;
     private TextView tvStatus, tvAddr, tvOnline, tvLog, tvEmpty;
     private Button btnToggle;
-    private EditText etPort;
+    private EditText etPort, etUpdateProxy;
+    private TextView tvVer, tvUpdateMsg;
+    private Button btnCheck;
+    private UpdateManager.Info pendingUpdate;
     private final Handler handler = new Handler();
     private String lastGroupSignature = "";
     private boolean logExpanded = false;
@@ -43,6 +46,7 @@ public class MainActivity extends Activity {
         requestNotificationPermission();
         handler.post(refresh);
         autoResume();
+        autoCheckUpdate();
     }
 
     private void autoResume() {
@@ -63,7 +67,7 @@ public class MainActivity extends Activity {
         LinearLayout head = Ui.column(this);
         head.setBackground(Ui.bg(this, R.drawable.header));
         head.setPadding(Ui.dp(this, 18), Ui.dp(this, 18), Ui.dp(this, 18), Ui.dp(this, 18));
-        head.addView(Ui.text(this, "Meeko 转发", 22, Color.WHITE, true));
+        head.addView(Ui.text(this, "EasyTier面板", 22, Color.WHITE, true));
         TextView sub = Ui.text(this, "EasyTier 组网 · 动态端口转发", 12, 0xCCFFFFFF, false);
         sub.setPadding(0, Ui.dp(this, 4), 0, 0);
         head.addView(sub);
@@ -150,6 +154,42 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.WRAP_CONTENT));
         setCard.addView(battRow);
         root.addView(setCard);
+
+        // 版本更新（OTA）
+        root.addView(Ui.sectionTitle(this, "版本更新"));
+        LinearLayout upCard = Ui.card(this);
+        tvVer = Ui.title(this, "当前版本 " + UpdateManager.currentVersion(this));
+        upCard.addView(tvVer);
+        tvUpdateMsg = Ui.sub(this, "直连 GitHub 检查更新；公司/家里网络不通时，填一个代理就能升");
+        tvUpdateMsg.setPadding(0, Ui.dp(this, 4), 0, 0);
+        upCard.addView(tvUpdateMsg);
+
+        etUpdateProxy = Ui.input(this, "http://192.168.1.2:7890 或 socks5://192.168.1.2:1080");
+        etUpdateProxy.setText(UpdateManager.proxySetting(this));
+        etUpdateProxy.setOnFocusChangeListener((v, has) -> {
+            if (!has) UpdateManager.setProxySetting(this, etUpdateProxy.getText().toString());
+        });
+        LinearLayout proxyField = Ui.field(this, "更新代理（留空则直连）", etUpdateProxy);
+        LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        plp.topMargin = Ui.dp(this, 10);
+        upCard.addView(proxyField, plp);
+
+        btnCheck = Ui.primary(this, "检查更新");
+        btnCheck.setTextSize(14);
+        LinearLayout.LayoutParams clp2 = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        clp2.topMargin = Ui.dp(this, 10);
+        upCard.addView(btnCheck, clp2);
+        btnCheck.setOnClickListener(v -> {
+            if (pendingUpdate != null) doDownload(pendingUpdate);
+            else checkUpdate(false);
+        });
+
+        upCard.addView(Ui.divider(this));
+        upCard.addView(Ui.switchRow(this, "启动时自动检查", "每 6 小时最多查一次",
+                UpdateManager.autoCheck(this), (b, checked) -> UpdateManager.setAutoCheck(this, checked)));
+        root.addView(upCard);
 
         // 日志
         root.addView(Ui.sectionTitle(this, "运行日志"));
@@ -348,6 +388,77 @@ public class MainActivity extends Activity {
                 Ui.toast(this, "请在系统设置里允许后台运行");
             }
         }
+    }
+
+    private void autoCheckUpdate() {
+        if (!UpdateManager.autoCheck(this)) return;
+        long last = UpdateManager.sp(this).getLong(UpdateManager.KEY_LAST_CHECK, 0);
+        if (System.currentTimeMillis() - last < 6L * 3600_000L) return;
+        tvUpdateMsg.setText("正在检查新版本…");
+        checkUpdate(true);
+    }
+
+    private void checkUpdate(boolean silent) {
+        btnCheck.setEnabled(false);
+        btnCheck.setText("检查中…");
+        UpdateManager.check(this, (info, err) -> {
+            btnCheck.setEnabled(true);
+            if (err != null) {
+                btnCheck.setText(pendingUpdate != null ? "下载并安装 " + pendingUpdate.version : "检查更新");
+                tvUpdateMsg.setText("检查失败：" + err);
+                if (!silent) Ui.toast(this, "检查失败，可填代理后重试");
+                return;
+            }
+            if (info == null) {
+                pendingUpdate = null;
+                btnCheck.setText("检查更新");
+                tvUpdateMsg.setText("已是最新版本（" + UpdateManager.currentVersion(this) + "）");
+                if (!silent) Ui.toast(this, "已是最新版本");
+                return;
+            }
+            pendingUpdate = info;
+            tvUpdateMsg.setText("发现新版本 " + info.version + "，点下面按钮下载安装");
+            btnCheck.setText("下载并安装 " + info.version);
+            showUpdateDialog(info);
+        });
+    }
+
+    private void showUpdateDialog(UpdateManager.Info info) {
+        String notes = info.notes == null ? "" : info.notes.trim();
+        if (notes.length() > 1200) notes = notes.substring(0, 1200) + "…";
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("新版本 " + info.version)
+                .setMessage(notes.isEmpty() ? "有新版本可以更新。" : notes)
+                .setNegativeButton("以后再说", null)
+                .setPositiveButton("下载并安装", (d, w) -> doDownload(info))
+                .show();
+    }
+
+    private void doDownload(UpdateManager.Info info) {
+        btnCheck.setEnabled(false);
+        btnCheck.setText("准备下载…");
+        tvUpdateMsg.setText("正在下载 " + info.version + "，请保持前台…");
+        new Thread(() -> {
+            try {
+                java.io.File f = UpdateManager.download(this, info, (done, total) -> {
+                    if (total <= 0) return;
+                    handler.post(() -> btnCheck.setText("下载中 " + (done * 100 / total) + "%"));
+                });
+                handler.post(() -> {
+                    btnCheck.setEnabled(true);
+                    btnCheck.setText("下载并安装 " + info.version);
+                    tvUpdateMsg.setText("下载完成，正在拉起安装器");
+                    UpdateManager.install(this, f);
+                });
+            } catch (Exception e) {
+                handler.post(() -> {
+                    btnCheck.setEnabled(true);
+                    btnCheck.setText("下载并安装 " + info.version);
+                    tvUpdateMsg.setText("下载失败：" + e.getMessage());
+                    Ui.toast(this, "下载失败，换个代理再试");
+                });
+            }
+        }, "ota-download").start();
     }
 
     private int statusBarHeight() {

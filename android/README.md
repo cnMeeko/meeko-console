@@ -1,6 +1,14 @@
-# Meeko 转发（Android）
+# EasyTier面板（Android）
 
 一个 App 只做两件事：**EasyTier 组网** + **动态端口转发**，和飞牛 meeko-console 的转发逻辑同款。
+
+## OTA 升级
+
+- 「版本更新」卡片点检查更新：走 GitHub Releases（tag `android-v*`），比较版本号后下载 APK，
+  用内置 `ApkProvider` 交给系统安装器（签名一致，可直接覆盖升级）。
+- 网络不通时：先直连 → 再用手填的「更新代理」（`http://` 或 `socks5://`）→ 若转发服务在跑，
+  最后还会借用本机控制端口，走 EasyTier 虚拟网络出去。
+- 下载会核对 Release 里的 `SHA256SUMS.txt` 和文件大小，避免半包。
 
 ## 能力
 
