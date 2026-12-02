@@ -281,6 +281,23 @@
               "size": 49952932
             }
           }
+        },
+        "0.3.36": {
+          "changelog": "浏览器访问 http://本机:控制端口/目标IP 时的 302 跳转地址改为沿用你访问时用的那个地址（Host 头），多网卡 / EasyTier 虚拟网卡存在时不再跳到 192.168 以外的不可达 IP。\n本机 IP 列表按优先级排序：192.168 优先，其次 10/8、172.16/12，跳过 169.254 与 127。\n「测试转发」按钮与服务端 /easytier/proxy/probe：真的从局域网地址连一次隧道端口并发一个 HTTP 请求，直接指出卡在哪一段——「局域网连不上隧道端口（防火墙/AP 隔离）」还是「端口通了但目标没响应（EasyTier 子网代理没生效）」。",
+          "updated_at": "2026-12-02T13:06:05+08:00",
+          "os_min_version": "0.9.0",
+          "packages": {
+            "x86": {
+              "download_url": "https://github.com/cnMeeko/meeko-console/releases/download/v0.3.36/meeko-console-client_0.3.36_x86.fpk",
+              "sha256": "9435f128e91c1a84eb82300731da846024c9c316e511215a2b091d74133e5532",
+              "size": 53499896
+            },
+            "arm": {
+              "download_url": "https://github.com/cnMeeko/meeko-console/releases/download/v0.3.36/meeko-console-client_0.3.36_arm.fpk",
+              "sha256": "d6da351c6c140c6d43ffea6cff405002b7ee4c77d14e0c4e2ee33737e347af30",
+              "size": 49955388
+            }
+          }
         }
       }
     }
