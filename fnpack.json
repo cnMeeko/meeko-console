@@ -400,6 +400,23 @@
               "size": 49957371
             }
           }
+        },
+        "0.3.44": {
+          "changelog": "安装包文件名统一带上系统与架构，下载页一眼能分：\n飞牛 fnOS：meeko-console-client_<版本>_FNOSx86.fpk / _FNOSarm.fpk\nOpenWrt / iStoreOS（opkg）：meeko-console_<版本>_OWRTx86.ipk / _OWRTarm.ipk\nOpenWrt 25.x（apk）：meeko-console_<版本>_OWRTx86.apk / _OWRTarm.apk\nDocker 离线镜像：meeko-console_<版本>_DOCKERamd64.tar.gz / _DOCKERarm64.tar.gz",
+          "updated_at": "2026-12-02T15:02:03+08:00",
+          "os_min_version": "0.9.0",
+          "packages": {
+            "x86": {
+              "download_url": "https://github.com/cnMeeko/meeko-console/releases/download/v0.3.44/meeko-console-client_0.3.44_FNOSx86.fpk",
+              "sha256": "05eabe8a96cccc2cfcafee85350efe4117b643c4438d0f6cd43bba0b20f41c1b",
+              "size": 53502938
+            },
+            "arm": {
+              "download_url": "https://github.com/cnMeeko/meeko-console/releases/download/v0.3.44/meeko-console-client_0.3.44_FNOSarm.fpk",
+              "sha256": "53426084d794c141dcfd34af77349d1708ceb75274dd2cec29ed1f382f0a0719",
+              "size": 49957333
+            }
+          }
         }
       }
     }
