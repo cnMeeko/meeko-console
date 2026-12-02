@@ -168,19 +168,14 @@ public class MainActivity extends Activity {
         btnForward.setOnClickListener(v -> toggleForward());
         rootEasy.addView(head);
 
-        // 网络组
-        rootEasy.addView(Ui.sectionTitle(this, "网络组"));
+        // 网络组（标题右侧就是添加入口）
+        rootEasy.addView(Ui.sectionTitleWithAction(this, "网络组", "＋ 添加",
+                v -> startActivity(new Intent(this, ProfileActivity.class))));
         LinearLayout groupCard = Ui.card(this);
         groupBox = Ui.column(this);
-        tvEmpty = Ui.sub(this, "还没有网络组，点下面按钮添加：名称 + 网络名称 + 网络密钥 + 初始节点。");
+        tvEmpty = Ui.sub(this, "还没有网络组，点右上角「＋ 添加」新建：名称 + 网络名称 + 网络密钥 + 初始节点。");
         groupBox.addView(tvEmpty);
         groupCard.addView(groupBox);
-        Button btnAdd = Ui.ghost(this, "＋ 添加网络组");
-        btnAdd.setTextColor(Ui.color(this, R.color.primary));
-        LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(-1, -2);
-        alp.topMargin = Ui.dp(this, 10);
-        btnAdd.setOnClickListener(v -> startActivity(new Intent(this, ProfileActivity.class)));
-        groupCard.addView(btnAdd, alp);
         rootEasy.addView(groupCard);
         // 节点信息（来自内核，含其他客户端）
         rootEasy.addView(Ui.sectionTitle(this, "节点信息"));
@@ -203,7 +198,18 @@ public class MainActivity extends Activity {
         etPort.setOnFocusChangeListener((v, has) -> {
             if (!has) savePort();
         });
-        setCard.addView(Ui.field(this, "控制端口（局域网电脑访问用这个端口）", etPort));
+        setCard.addView(Ui.text(this, "控制端口（局域网电脑访问用这个端口）", 12, Ui.color(this, R.color.sub), false));
+        LinearLayout portRow = Ui.row(this);
+        portRow.setGravity(Gravity.CENTER_VERTICAL);
+        portRow.setPadding(0, Ui.dp(this, 6), 0, 0);
+        portRow.addView(etPort, new LinearLayout.LayoutParams(0, -2, 1f));
+        Button btnSavePort = Ui.primary(this, "保存");
+        btnSavePort.setTextSize(13);
+        LinearLayout.LayoutParams psp = new LinearLayout.LayoutParams(-2, -2);
+        psp.leftMargin = Ui.dp(this, 8);
+        portRow.addView(btnSavePort, psp);
+        btnSavePort.setOnClickListener(v -> savePort());
+        setCard.addView(portRow);
         TextView portHint = Ui.sub(this, "浏览器禁止 6665-6669 等端口，建议 8666 / 8660 / 8080。"
                 + "访问方式：http://手机IP:控制端口/目标IP:端口");
         portHint.setPadding(0, Ui.dp(this, 6), 0, 0);
@@ -211,20 +217,17 @@ public class MainActivity extends Activity {
 
         rootSet.addView(setCard);
 
-        // 手动（固定）转发
-        rootSet.addView(Ui.sectionTitle(this, "手动转发（固定）"));
+        // 手动（固定）转发：标题右侧就是添加入口
+        rootSet.addView(Ui.sectionTitleWithAction(this, "手动转发（固定）", "＋ 添加",
+                v -> showAddForwardDialog()));
         LinearLayout fwdCard = Ui.card(this);
-        TextView fwdHint = Ui.sub(this, "手动转发是一对一固定端口映射，规则一直有效、不占虚拟 IP、不会自动释放。"
+        TextView fwdHint = Ui.sub(this, "一对一固定端口映射，规则一直有效、不占虚拟 IP、不会自动释放。"
                 + "例如 本地端口 8667 → 192.168.3.3:80，电脑访问 http://手机IP:8667/ 即可。");
         fwdCard.addView(fwdHint);
         fwdBox = Ui.column(this);
-        fwdCard.addView(fwdBox);
-        Button btnAddFwd = Ui.primary(this, "添加转发");
-        btnAddFwd.setTextSize(14);
-        LinearLayout.LayoutParams falp = new LinearLayout.LayoutParams(-1, -2);
-        falp.topMargin = Ui.dp(this, 10);
-        fwdCard.addView(btnAddFwd, falp);
-        btnAddFwd.setOnClickListener(v -> showAddForwardDialog());
+        LinearLayout.LayoutParams fblp = new LinearLayout.LayoutParams(-1, -2);
+        fblp.topMargin = Ui.dp(this, 8);
+        fwdCard.addView(fwdBox, fblp);
         rootSet.addView(fwdCard);
         renderForwards();
     }
@@ -340,7 +343,6 @@ public class MainActivity extends Activity {
     }
 
     private void buildMinePage() {
-        rootMine.addView(Ui.sectionTitle(this, "后台运行"));
         LinearLayout bgBox = Ui.column(this);
         bgBox.addView(Ui.switchRow(this, "开机自动运行", "开机或应用更新后自动恢复上次的运行状态",
                 Profiles.autoStart(this), (b, checked) -> Profiles.setAutoStart(this, checked)));
@@ -360,8 +362,9 @@ public class MainActivity extends Activity {
         bgBox.addView(batterySwitchRow());
         rootMine.addView(bgBox);
 
-        rootMine.addView(Ui.spacerH(this, 6));
-        LinearLayout linkBox = Ui.column(this);
+        rootMine.addView(Ui.spacerH(this, 8));
+        LinearLayout linkBox = Ui.card(this);
+        linkBox.setPadding(0, 0, 0, 0);
         linkBox.addView(linkRow("运行日志", "查看内核与转发日志 / 复制诊断", v -> openLogOverlay()));
         linkBox.addView(Ui.divider(this));
         linkBox.addView(linkRow("使用说明", "用法、代理设置与网络组说明", v -> openHelpOverlay()));
@@ -878,10 +881,13 @@ public class MainActivity extends Activity {
                 + "\n虚拟 IP: " + (st != null && !st.virtualIp.isEmpty() ? st.virtualIp : "未分配")
                 + (st != null && st.peers > 0 ? " · 节点数: " + st.peers : "")
                 + (st != null && !st.lastError.isEmpty() ? "\n最近错误: " + st.lastError : "")));
-        Button edit = Ui.ghost(this, "编辑这一组");
+        Button edit = Ui.ghost(this, "编辑");
         edit.setTextColor(Ui.color(this, R.color.primary));
-        LinearLayout.LayoutParams elp = new LinearLayout.LayoutParams(-1, -2);
+        edit.setTextSize(12);
+        edit.setPadding(Ui.dp(this, 14), Ui.dp(this, 6), Ui.dp(this, 14), Ui.dp(this, 6));
+        LinearLayout.LayoutParams elp = new LinearLayout.LayoutParams(-2, -2);
         elp.topMargin = Ui.dp(this, 6);
+        elp.gravity = Gravity.END;
         edit.setOnClickListener(v -> {
             Intent i = new Intent(this, ProfileActivity.class);
             i.putExtra("id", p.id);

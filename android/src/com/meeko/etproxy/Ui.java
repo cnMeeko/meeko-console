@@ -78,6 +78,24 @@ public class Ui {
         return t;
     }
 
+    /** 分组标题 + 右侧小按钮，例如「网络组  ＋添加」 */
+    public static LinearLayout sectionTitleWithAction(Context c, String title, String action,
+                                                      View.OnClickListener click) {
+        LinearLayout r = row(c);
+        r.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        r.setPadding(dp(c, 6), dp(c, 16), 0, dp(c, 4));
+        r.addView(sectionTitleInline(c, title), new LinearLayout.LayoutParams(0, -2, 1f));
+        TextView btn = text(c, action, 12, color(c, R.color.primary), true);
+        btn.setPadding(dp(c, 8), dp(c, 4), dp(c, 2), dp(c, 4));
+        btn.setOnClickListener(click);
+        r.addView(btn);
+        return r;
+    }
+
+    private static TextView sectionTitleInline(Context c, String s) {
+        return text(c, s, 13, color(c, R.color.sub), true);
+    }
+
     public static TextView chip(Context c, String s, int textColor) {
         TextView t = text(c, s, 12, textColor, false);
         t.setBackground(bg(c, R.drawable.chip));
