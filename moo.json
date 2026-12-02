@@ -6,7 +6,7 @@
     "distributor": "cnMeeko",
     "generated_by": "fnos-fpk workflow (gen-source-index.py)",
     "description": "Meeko 面板的飞牛原生安装包源（x86 / arm），由 GitHub Action 自动构建与更新。",
-    "updated_at": "2026-12-02T12:19:55+08:00"
+    "updated_at": "2026-12-02T12:39:40+08:00"
   },
   "apps": {
     "meeko-console-client": {
@@ -278,20 +278,20 @@
           }
         },
         "0.3.34": {
-          "updated_at": "2026-12-02T12:19:55+08:00",
+          "updated_at": "2026-12-02T12:39:40+08:00",
           "changelog": "自动转发「控制端口」改完保存像没生效：现在服务端会记录实际监听端口（boundPort），保存后页面在 1.6 秒内回读校验：\n显示「控制端口已改为 X，访问地址 http://本机IP:X/目标IP」才算成功\n若实际监听仍是旧端口，直接提示「端口未生效（当前监听 X），请在应用中心重启一次面板后再试」，不再假成功\n增加自愈：配置端口与实际监听端口不一致时（例如升级后旧进程还在跑、或保存时重启被跳过），下次轮询状态会自动按配置重启控制口。\n开关关闭状态下改端口会提示「已保存，开启自动转发后将监听 X」。",
           "os_min_version": "0.9.0",
           "packages": {
             "x86": {
-              "download_url": "https://github.com/cnMeeko/meeko-console/releases/download/v0.3.34/meeko-console-client_0.3.34_x86.fpk",
-              "sha256": "2c3d418c0a70933b2b268ed633dd7ee12c88eef210fc6d1bc046ae942575fd08",
-              "size": 53498097,
+              "download_url": "https://github.com/cnMeeko/meeko-console/releases/download/v0.3.35/meeko-console-client_0.3.34_x86.fpk",
+              "sha256": "286ea2cd3c94d760a19a7c19d6b70542169c3a76004e35d59843c8cb1ac5cdb4",
+              "size": 53498057,
               "size_mb": 51.02
             },
             "arm": {
-              "download_url": "https://github.com/cnMeeko/meeko-console/releases/download/v0.3.34/meeko-console-client_0.3.34_arm.fpk",
-              "sha256": "e27fdd763f81e928453481970437fbcd025fa111e531e4d2634652db8583fb4d",
-              "size": 49952998,
+              "download_url": "https://github.com/cnMeeko/meeko-console/releases/download/v0.3.35/meeko-console-client_0.3.34_arm.fpk",
+              "sha256": "de4b74cbd76e9e1d1245302646e1a80b784eff2c7653a79ac1a348bf4d111cc6",
+              "size": 49952932,
               "size_mb": 47.64
             }
           }
@@ -316,11 +316,11 @@
       "preview_urls": [],
       "download_count": 0,
       "first_release_at": "2026-12-01T22:29:48+08:00",
-      "updated_at": "2026-12-02T12:19:55+08:00",
+      "updated_at": "2026-12-02T12:39:40+08:00",
       "version": "0.3.34",
-      "download_url": "https://github.com/cnMeeko/meeko-console/releases/download/v0.3.34/meeko-console-client_0.3.34_x86.fpk",
-      "sha256": "2c3d418c0a70933b2b268ed633dd7ee12c88eef210fc6d1bc046ae942575fd08",
-      "size": 53498097,
+      "download_url": "https://github.com/cnMeeko/meeko-console/releases/download/v0.3.35/meeko-console-client_0.3.34_x86.fpk",
+      "sha256": "286ea2cd3c94d760a19a7c19d6b70542169c3a76004e35d59843c8cb1ac5cdb4",
+      "size": 53498057,
       "size_mb": 51.02,
       "service_port": "9443"
     }
