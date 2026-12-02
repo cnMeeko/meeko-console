@@ -2551,6 +2551,7 @@
   $('tabEt').onclick = function () { switchTab('et'); };
   $('tabNps').onclick = function () { switchTab('nps'); };
   $('tabBackup').onclick = function () { switchTab('backup'); };
+  if ($('tabGuide')) $('tabGuide').onclick = function () { switchTab('guide'); };
 
   /* NPS 客户端（客户端版） */
   $('btnNpcCliRefresh').onclick = function () { loadNpc(false); };
