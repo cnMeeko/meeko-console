@@ -85,6 +85,16 @@
   .adv textarea { width:100%; min-height:78px; resize:vertical; font-family:inherit; font-size:13px; padding:9px 10px; border:1px solid var(--line); border-radius:8px; }
   .adv .hint { font-size:12px; color:#94a3b8; margin-top:4px; }
   .peers-box { margin:2px 0 14px; }
+  .sw { display:inline-flex; align-items:center; cursor:pointer; position:relative; }
+  .sw input { position:absolute; opacity:0; width:0; height:0; }
+  .sw i { width:40px; height:22px; border-radius:999px; background:#cbd5e1; position:relative; transition:background .2s; flex:0 0 40px; }
+  .sw i::after { content:""; position:absolute; top:2px; left:2px; width:18px; height:18px; border-radius:50%; background:#fff; transition:left .2s; box-shadow:0 1px 3px rgba(0,0,0,.2); }
+  .sw input:checked + i { background:#2563eb; }
+  .sw input:checked + i::after { left:20px; }
+  .px-rec { display:flex; align-items:baseline; gap:8px; padding:5px 0; border-bottom:1px dashed #e2e8f0; font-size:12.5px; color:#475569; }
+  .px-rec:last-child { border-bottom:0; }
+  .px-rec b { color:#0f172a; font-weight:600; }
+  .px-rec .t { color:#94a3b8; margin-left:auto; white-space:nowrap; }
   .peers-head { display:flex; align-items:center; gap:8px; margin:0 0 8px; font-size:13px; color:#334155; }
   .peers-head b { font-size:14px; }
   .peers-head .meta { color:#94a3b8; font-size:12px; }
@@ -263,6 +273,19 @@
           <button class="btn" id="btnEtRefresh" type="button">刷新状态</button>
         </div>
         <div class="et-status" id="etStatus">正在读取…</div>
+
+        <div class="peers-box">
+          <div class="peers-head">
+            <b>自动转发（动态端口代理）</b>
+            <span class="meta" id="etProxyMeta">读取中…</span>
+            <label class="sw" style="margin-left:auto" title="开启后局域网裸设备可直接访问对端子网">
+              <input type="checkbox" id="etProxy"><i></i>
+            </label>
+          </div>
+          <p class="desc" style="margin:0 0 8px">开启后，局域网里没装 EasyTier 的设备访问 <b>http://本机:20000/目标IP:端口</b>，即可拿到一个临时端口穿透到对端子网；到期自动释放，连接记录保留 7 天。</p>
+          <div id="etProxyList"><div class="empty">暂无连接记录</div></div>
+          <p class="msg" id="etProxyMsg"></p>
+        </div>
 
         <div class="peers-box">
           <div class="peers-head">
@@ -916,6 +939,7 @@
       if (!res.ok) throw new Error((res.data && res.data.message) || '读取失败');
       renderEt(res.data, !!populate);
       if (Date.now() - etPeersAt > 8000) loadEtPeers();
+      if (Date.now() - etProxyAt > 10000) loadEtProxy();
     }).catch(function (e) { $('etMsg').textContent = e.message; });
   }
 
@@ -1060,6 +1084,62 @@
     }).catch(function (e) {
       $('etMsg').textContent = e.message;
     });
+  }
+
+  function renderEtProxy(data) {
+    var box = $('etProxyList');
+    var meta = $('etProxyMeta');
+    var on = $('etProxy');
+    if (!box || !meta || !on) return;
+    on.checked = !!(data && (data.enabled || data.running));
+    on.disabled = false;
+    var st = data || {};
+    if (st.error) {
+      meta.innerHTML = '<span style="color:#b91c1c">' + esc(st.error) + '</span>';
+    } else if (st.enabled) {
+      meta.textContent = '运行中 · 控制端口 ' + (st.config && st.config.port) + ' · 活跃 ' + ((st.active && st.active.length) || 0) + ' 条';
+    } else {
+      meta.textContent = '已关闭';
+    }
+    var recs = (st.records || []).slice(0, 12);
+    if (!recs.length) {
+      box.innerHTML = '<div class="empty">暂无连接记录（只保留最近 7 天）</div>';
+      return;
+    }
+    box.innerHTML = recs.map(function (r) {
+      return '<div class="px-rec"><b>' + esc(r.target || '') + '</b><span>端口 ' + esc(String(r.local_port || ''))
+        + (r.reused ? ' · 复用' : '') + '</span><span class="t">' + esc(r.at || '') + '</span></div>';
+    }).join('');
+  }
+
+  var etProxyAt = 0;
+
+  function loadEtProxy() {
+    etProxyAt = Date.now();
+    request('/easytier/proxy').then(function (res) {
+      if (!res.ok) throw new Error((res.data && res.data.message) || '读取失败');
+      renderEtProxy(res.data);
+    }).catch(function (e) {
+      var meta = $('etProxyMeta');
+      if (meta) meta.textContent = e.message;
+    });
+  }
+
+  function toggleEtProxy(on) {
+    $('etProxy').disabled = true;
+    $('etProxyMsg').textContent = on ? '正在开启…' : '正在关闭…';
+    request('/easytier/proxy', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ enabled: !!on })
+    }).then(function (res) {
+      if (!res.ok) throw new Error((res.data && res.data.message) || '操作失败');
+      renderEtProxy(res.data);
+      $('etProxyMsg').textContent = on ? '已开启自动转发' : '已关闭自动转发';
+    }).catch(function (e) {
+      $('etProxyMsg').textContent = e.message;
+      loadEtProxy();
+    }).then(function () { $('etProxy').disabled = false; });
   }
 
   /* ---------- NPS 客户端（客户端版专用） ---------- */
@@ -2403,6 +2483,9 @@
     if (e.target && e.target.type === 'checkbox') syncToggleStyle(e.target.id);
   });
   $('btnEtSave').onclick = etSave;
+  if ($('etProxy')) {
+    $('etProxy').onchange = function () { toggleEtProxy(this.checked); };
+  }
   $('btnEtRestart').onclick = function () { etAction('restart'); };
   $('btnEtStop').onclick = function () { etAction('stop'); };
   $('btnDdnsRunAll').onclick = ddnsRunAll;

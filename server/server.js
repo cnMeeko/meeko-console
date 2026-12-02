@@ -12,6 +12,22 @@ const ddns = require('./ddns');
 const backup = require('./backup');
 const nps = require('./nps');
 const npc = require('./npc');
+const logs = require('./logs');
+const proxy = require('./proxy');
+
+// 所有功能的 console 输出同时按天落盘到 <DATA_DIR>/logs/<功能>-YYYY-MM-DD.log（保留 3 天）
+const rawLog = console.log.bind(console);
+const rawErr = console.error.bind(console);
+console.log = function () {
+  const text = Array.prototype.map.call(arguments, function (a) { return a instanceof Error ? a.stack : String(a); }).join(' ');
+  rawLog(text);
+  logs.write(text);
+};
+console.error = function () {
+  const text = Array.prototype.map.call(arguments, function (a) { return a instanceof Error ? a.stack : String(a); }).join(' ');
+  rawErr(text);
+  logs.write('[error] ' + text);
+};
 
 const PORT = Number(process.env.PORT || 9600);
 const HOST = process.env.HOST || '127.0.0.1';
@@ -382,6 +398,21 @@ async function handle(req, res, route, url) {
 
   if (route === '/easytier/peers' && req.method === 'GET') {
     return send(res, 200, etPeers());
+  }
+
+  // 动态端口代理（自动转发）：只有开关，其余用默认值
+  if (route === '/easytier/proxy' && req.method === 'GET') {
+    return send(res, 200, proxy.state());
+  }
+
+  if (route === '/easytier/proxy' && req.method === 'PUT') {
+    const body = await readBody(req);
+    try {
+      const st = await proxy.setEnabled(!!body.enabled);
+      return send(res, 200, st);
+    } catch (e) {
+      return send(res, 500, { message: e.message, proxy: proxy.state() });
+    }
   }
 
   if (route === '/easytier' && req.method === 'PUT') {
@@ -1469,6 +1500,9 @@ try {
 
 readAccount();
 
+// 日志保留 3 天：启动即清一次，之后每 6 小时检查
+logs.schedule();
+
 const etBoot = readEtConfig();
 if (etBoot.enabled) {
   setTimeout(function () {
@@ -1481,6 +1515,11 @@ if (etBoot.enabled) {
 
 // 容器启动后开始 DDNS 定时检查
 ddns.start();
+
+// 动态端口代理按上次的开关状态自动恢复
+setTimeout(function () {
+  proxy.bootStart().catch(function (e) { console.log('[proxy] 启动失败: ' + e.message); });
+}, 1500);
 
 // 服务端版：内置 NPS 服务端并自动拉起；客户端版：改为连接远端 NPS 的 npc
 if (EDITION === 'client') {

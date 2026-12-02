@@ -22,6 +22,8 @@ docker inspect ghcr.io/cnmeeko/meeko-console:latest \
 - **DDNS 动态解析**：内置支持阿里云、腾讯云、Cloudflare、Spaceship，可同时配置多个服务商，IPv4 / IPv6 分别管理。
 - **SSL 证书管理**：Caddy 自动向 Let's Encrypt 申请并续期（90 天），支持为每个域名配置反向代理目标。
 - **EasyTier 组网**：内置 EasyTier 节点/服务端，可配置多个初始节点、虚拟 IP（留空自动 DHCP）、14 个功能开关与端口转发；面板顶部与卡片内分别显示面板版本和当前 `easytier-core` 内核版本。
+- **动态端口代理（自动转发）**：EasyTier 卡片一个开关，局域网里没装 EasyTier 的设备访问 `http://本机:20000/目标IP:端口` 就能临时穿透到对端子网，端口自动分配、TTL 到期释放，连接记录保留 7 天。
+- **日志自动清理**：面板 / DDNS / NPS / EasyTier / 代理 / 备份的日志按天分文件，只保留最近 3 天。
 - **NPS 内网穿透**：内置 NPS 服务端（0.26.x），客户端用 vkey 连上桥接端口后，把内网 TCP / UDP 服务映射到服务器；隧道支持批量添加、批量编辑、批量删除。
 - **备份与恢复**：支持本地导入/导出配置，以及七牛云 Kodo 对象存储备份（含区域选择），NPS 的客户端与隧道数据一并备份。
 - **零预置数据**：首次启动不含任何默认域名或 DDNS 记录，避免信息泄露。
@@ -193,6 +195,34 @@ docker build \
 - 脚本 `/root/meeko-redirect-sync.sh` 读 `console-data/domains.json`，生成 `/www/server/panel/vhost/nginx/meeko-http-redirect.conf`（`server_name` 就是面板里的全部域名），内容变化才 `nginx -t && reload`，失败自动回滚
 - 加一条 cron：`* * * * * /root/meeko-redirect-sync.sh >/var/log/meeko-redirect-sync.log 2>&1`
 - 效果：面板里加/删域名，一分钟内 80 的 301 列表自动跟上
+
+### 动态端口代理（EasyTier「自动转发」）
+
+EasyTier 卡片上只有一个开关：**自动转发**。开启后，本机多出一个控制端口 `20000`，局域网里没装 EasyTier 的裸设备（手机、电视、打印机、IoT）只要访问：
+
+```
+http://本机IP:20000/目标IP:端口
+```
+
+就会拿到一条临时隧道，返回类似 `http://本机IP:43224` 的地址，直接访问这个地址即可穿透到对端子网。前提是两端 EasyTier 都开了子网代理，并且本机能 `ping` / `curl` 到对端目标。
+
+- 端口从 `40000-50000` 自动分配，默认 TTL 300 秒，最长 3600 秒（`?ttl=600` 可指定），到期自动关闭并释放端口
+- 同一目标重复访问会复用已有隧道并顺延 TTL，不会把端口刷爆
+- 其它协议一样能用：RDP `http://本机:20000/192.168.3.100:3389`，SSH `…/192.168.3.3:22`，拿返回的 `local_port` 去连
+- 附加接口：`/list` 活跃隧道、`/close?port=48231` 手动关闭、`/check?target=IP:端口` 连通性预检、`/health` 健康检查
+- 还会自动启动：开关状态存在 `proxy/config.json`，面板重启后按上次状态恢复
+
+**连接记录**：每次创建/复用都会记一条（目标、本地端口、时间、是否复用），写进 `proxy/records.jsonl`，只保留最近 **7 天**，超过 7 天的在启动时和每 6 小时自动删除；面板上只展示最近 12 条。
+
+端口范围、TTL、控制端口这些默认值够用，所以界面上没有额外配置项；要改就编辑 `proxy/config.json` 后重启面板。
+
+### 日志保留与自动清理
+
+所有功能（面板自身、DDNS、NPS 客户端、EasyTier、动态端口代理、备份）的日志都按天落到 `<数据目录>/logs/<功能>-YYYY-MM-DD.log`，只保留最近 **3 天**：
+
+- 启动时清一次，之后每 6 小时检查一次，超过 3 天的按文件名日期删除（老的无日期日志按修改时间判断）
+- 飞牛版数据目录是 `/var/apps/meeko-console-client/shares/meeko-console-client/logs`，Docker 版是映射出来的 `console-data/logs`
+- 想改保留天数：环境变量 `LOG_KEEP_DAYS`（默认 3）
 
 ### DDNS 动态解析
 
@@ -418,6 +448,8 @@ chmod 644 /etc/cron.d/meeko-autoupdate
 3. 桌面出现「Meeko 面板」图标，点开是窗口化界面；也可以直接访问 `http://NAS_IP:9443`
 4. 默认账号 `admin / admin`，登录后立刻在「修改账号」里改掉
 
+开了「自动转发」会额外监听 `20000`（控制口）和 `40000-50000`（临时隧道端口），飞牛若开了防火墙需放行这两个范围（限内网来源）。
+
 数据在飞牛共享目录 `meeko-console-client/` 下：`console-data`（账号/域名/EasyTier/NPS/备份配置）、`caddy`（证书与 Caddy 数据）、`domains.caddy`（反代片段）、`logs`。升级、重装都会自动接回。
 
 ### 包体积与首次解压
@@ -515,6 +547,8 @@ CI 里已自动化：`.github/workflows/fnos-fpk.yml` 按 matrix 拉取对应架
 `OWRT/` 是 OpenWrt 侧的服务包工程，产物 `.ipk`，x86 与 arm 各一份。OpenWrt 是 musl 环境，跑不了飞牛那套 glibc 原生二进制，所以 IPK 用 **Docker 容器**（host 网络）跑同一个镜像，ipk 本身只负责装服务脚本，包内没有架构相关文件（arm 包的 `Architecture` 写 `all`，兼容 `aarch64_cortex-a53` / `aarch64_cortex-a72` / `armv7` 等各种 opkg 架构命名）。
 
 ### 安装
+
+> 「自动转发」开了以后，路由器会额外监听 `20000` 与 `40000-50000`。容器是 host 网络，端口直接绑在路由上；OpenWrt 默认 LAN 区 input 是放行的，如果改成了拒绝，加一条：`uci add firewall rule` 或直接在 LuCI「网络 → 防火墙 → 通信规则」里放行 TCP `20000` 与 `40000-50000`（来源限 LAN）。
 
 前提：设备上已装好 Docker（iStoreOS 在「iStore 应用商店 → Docker」里一键装）。
 

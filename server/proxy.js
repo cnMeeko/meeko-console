@@ -1,0 +1,414 @@
+'use strict';
+
+// EasyTier 动态端口代理（自动转发）
+// 局域网里没装 EasyTier 的裸设备，访问 http://本机:20000/目标IP:端口
+// 就能拿到一个临时端口（40000-50000 自动分配），由本机经 EasyTier 虚拟网卡转发到对端子网。
+// 默认 TTL 300 秒，到期自动关端口；连接记录保留 7 天，过期自动删除。
+
+const http = require('http');
+const net = require('net');
+const fs = require('fs');
+const path = require('path');
+
+const DIR = path.join(process.env.DATA_DIR || '/data', 'proxy');
+const CONFIG_FILE = path.join(DIR, 'config.json');
+const RECORDS_FILE = path.join(DIR, 'records.jsonl');
+const RECORD_KEEP_DAYS = 7;
+const MAX_TTL = 3600;
+const MAX_TUNNELS = 20;
+const MAX_CONN_PER_TUNNEL = 50;
+
+const DEFAULTS = {
+  enabled: false,
+  port: 20000,
+  minPort: 40000,
+  maxPort: 50000,
+  ttl: 300,
+  token: ''
+};
+
+let cfg = Object.assign({}, DEFAULTS);
+let ctrl = null;
+let ctrlError = '';
+let records = [];
+let pruneTimer = null;
+const tunnels = new Map();
+
+function pad(n) { return String(n).padStart(2, '0'); }
+function stamp(d) {
+  const t = d || new Date();
+  return t.getFullYear() + '-' + pad(t.getMonth() + 1) + '-' + pad(t.getDate())
+    + ' ' + pad(t.getHours()) + ':' + pad(t.getMinutes()) + ':' + pad(t.getSeconds());
+}
+
+function readConfig() {
+  try {
+    const raw = JSON.parse(fs.readFileSync(CONFIG_FILE, 'utf8'));
+    cfg = Object.assign({}, DEFAULTS, raw && typeof raw === 'object' ? raw : {});
+  } catch (e) {
+    cfg = Object.assign({}, DEFAULTS);
+  }
+  return cfg;
+}
+
+function writeConfig() {
+  try {
+    fs.mkdirSync(DIR, { recursive: true });
+    fs.writeFileSync(CONFIG_FILE, JSON.stringify(cfg, null, 2));
+  } catch (e) {}
+}
+
+function loadRecords() {
+  records = [];
+  try {
+    fs.readFileSync(RECORDS_FILE, 'utf8').split('\n').forEach(function (line) {
+      if (!line.trim()) return;
+      try {
+        const r = JSON.parse(line);
+        if (r && r.at) records.push(r);
+      } catch (e) {}
+    });
+  } catch (e) {}
+  pruneRecords();
+  return records;
+}
+
+// 连接记录只保留 7 天，超过的直接从文件里抹掉
+function pruneRecords() {
+  const limit = Date.now() - RECORD_KEEP_DAYS * 24 * 60 * 60 * 1000;
+  const keep = records.filter(function (r) {
+    const t = new Date(String(r.at).replace(' ', 'T')).getTime();
+    return isFinite(t) ? t >= limit : false;
+  });
+  const changed = keep.length !== records.length;
+  records = keep;
+  if (changed) {
+    try {
+      fs.mkdirSync(DIR, { recursive: true });
+      fs.writeFileSync(RECORDS_FILE, records.map(function (r) { return JSON.stringify(r); }).join('\n') + (records.length ? '\n' : ''));
+    } catch (e) {}
+  }
+  return records;
+}
+
+function addRecord(item) {
+  const rec = Object.assign({ at: stamp() }, item);
+  records.push(rec);
+  if (records.length > 500) records = records.slice(-500);
+  try {
+    fs.mkdirSync(DIR, { recursive: true });
+    fs.appendFileSync(RECORDS_FILE, JSON.stringify(rec) + '\n');
+  } catch (e) {}
+  return rec;
+}
+
+/* ----------------------------- 隧道 ----------------------------- */
+
+function tunnelView(t) {
+  const now = Date.now();
+  return {
+    local_port: t.localPort,
+    target: t.host + ':' + t.port,
+    created_at: stamp(new Date(t.createdAt)),
+    expire_at: stamp(new Date(t.expireAt)),
+    remaining: Math.max(0, Math.floor((t.expireAt - now) / 1000)),
+    ttl: t.ttl,
+    connections: t.connections,
+    bytes: t.bytes
+  };
+}
+
+function portFree(port) {
+  return new Promise(function (resolve) {
+    const srv = net.createServer();
+    srv.once('error', function () { resolve(false); });
+    srv.once('listening', function () { srv.close(function () { resolve(true); }); });
+    srv.listen(port, '0.0.0.0');
+  });
+}
+
+async function pickPort() {
+  const min = Math.max(1, Number(cfg.minPort) || DEFAULTS.minPort);
+  const max = Math.min(65535, Number(cfg.maxPort) || DEFAULTS.maxPort);
+  const used = new Set();
+  tunnels.forEach(function (t) { used.add(t.localPort); });
+  const span = max - min + 1;
+  const start = Math.floor(Math.random() * Math.max(1, span));
+  for (let i = 0; i < span && i < 400; i++) {
+    const p = min + ((start + i) % span);
+    if (used.has(p)) continue;
+    if (await portFree(p)) return p;
+  }
+  return 0;
+}
+
+function closeTunnel(localPort, reason) {
+  const t = tunnels.get(localPort);
+  if (!t) return false;
+  clearTimeout(t.timer);
+  try { t.server.close(); } catch (e) {}
+  t.connections = 0;
+  t.sockets.forEach(function (s) { try { s.destroy(); } catch (e) {} });
+  tunnels.delete(localPort);
+  console.log('[proxy] 已释放端口 ' + localPort + ' → ' + t.host + ':' + t.port + (reason ? '（' + reason + '）' : ''));
+  return true;
+}
+
+async function createTunnel(target, ttl) {
+  const parsed = parseTarget(target);
+  if (!parsed) throw new Error('目标地址格式应为 IP:端口，例如 192.168.3.100:80');
+  const sec = Math.min(MAX_TTL, Math.max(30, Number(ttl) || Number(cfg.ttl) || DEFAULTS.ttl));
+
+  // 同一目标已有隧道就直接复用，避免端口被刷爆
+  for (const t of tunnels.values()) {
+    if (t.host === parsed.host && t.port === parsed.port) {
+      t.expireAt = Date.now() + sec * 1000;
+      clearTimeout(t.timer);
+      t.timer = setTimeout(function () { closeTunnel(t.localPort, '到期'); }, sec * 1000);
+      addRecord({ target: parsed.host + ':' + parsed.port, local_port: t.localPort, ttl: sec, reused: true });
+      return { tunnel: t, reused: true };
+    }
+  }
+  if (tunnels.size >= MAX_TUNNELS) throw new Error('活跃隧道已达上限 ' + MAX_TUNNELS + ' 条');
+
+  const localPort = await pickPort();
+  if (!localPort) throw new Error('端口池已用尽（' + cfg.minPort + '-' + cfg.maxPort + '）');
+
+  const t = {
+    localPort: localPort,
+    host: parsed.host,
+    port: parsed.port,
+    ttl: sec,
+    createdAt: Date.now(),
+    expireAt: Date.now() + sec * 1000,
+    connections: 0,
+    bytes: 0,
+    sockets: new Set(),
+    timer: null,
+    server: null
+  };
+
+  t.server = net.createServer(function (client) {
+    if (t.connections >= MAX_CONN_PER_TUNNEL) {
+      try { client.destroy(); } catch (e) {}
+      return;
+    }
+    t.connections += 1;
+    t.sockets.add(client);
+    const upstream = net.createConnection({ host: t.host, port: t.port });
+    t.sockets.add(upstream);
+    let closed = false;
+    function done() {
+      if (closed) return;
+      closed = true;
+      t.connections = Math.max(0, t.connections - 1);
+      t.sockets.delete(client);
+      t.sockets.delete(upstream);
+      try { client.destroy(); } catch (e) {}
+      try { upstream.destroy(); } catch (e) {}
+    }
+    client.on('error', done);
+    upstream.on('error', function () {
+      console.log('[proxy] 转发失败 ' + t.host + ':' + t.port + '（请确认对端子网代理已生效）');
+      done();
+    });
+    client.on('close', done);
+    upstream.on('close', done);
+    client.on('data', function (b) { t.bytes += b.length; });
+    upstream.on('data', function (b) { t.bytes += b.length; });
+    client.pipe(upstream);
+    upstream.pipe(client);
+  });
+
+  await new Promise(function (resolve, reject) {
+    t.server.once('error', function (e) { reject(new Error('无法监听 ' + localPort + '：' + e.message)); });
+    t.server.listen(localPort, '0.0.0.0', resolve);
+  });
+
+  t.timer = setTimeout(function () { closeTunnel(localPort, '到期'); }, sec * 1000);
+  tunnels.set(localPort, t);
+  addRecord({ target: t.host + ':' + t.port, local_port: localPort, ttl: sec, reused: false });
+  console.log('[proxy] 新建隧道 ' + localPort + ' → ' + t.host + ':' + t.port + '，TTL ' + sec + ' 秒');
+  return { tunnel: t, reused: false };
+}
+
+function parseTarget(raw) {
+  const s = String(raw || '').trim();
+  const m = s.match(/^([0-9a-zA-Z\.\-_]+):(\d{1,5})$/);
+  if (!m) return null;
+  const port = Number(m[2]);
+  if (!port || port < 1 || port > 65535) return null;
+  return { host: m[1], port: port };
+}
+
+/* -------------------------- 控制 HTTP 服务 -------------------------- */
+
+function authOk(req, url) {
+  if (!cfg.token) return true;
+  const header = String(req.headers.authorization || '');
+  return url.searchParams.get('token') === cfg.token || header === 'Bearer ' + cfg.token;
+}
+
+function json(res, code, data) {
+  const body = JSON.stringify(data);
+  res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+  res.end(body);
+}
+
+function hostOf() {
+  const list = [];
+  NetInterfaces().forEach(function (ip) { if (ip) list.push(ip); });
+  return list;
+}
+
+function NetInterfaces() {
+  const out = [];
+  try {
+    const os = require('os');
+    const itf = os.networkInterfaces();
+    Object.keys(itf).forEach(function (name) {
+      (itf[name] || []).forEach(function (a) {
+        if (a && a.family === 'IPv4' && !a.internal) out.push(a.address);
+      });
+    });
+  } catch (e) {}
+  return out;
+}
+
+function handle(req, res) {
+  const url = new URL(req.url, 'http://127.0.0.1');
+  const route = url.pathname.replace(/\/+$/, '') || '/';
+  if (req.method !== 'GET' && req.method !== 'DELETE') return json(res, 405, { code: 405, message: '只支持 GET / DELETE' });
+
+  if (route === '/health') {
+    return json(res, 200, { status: 'ok', active_tunnels: tunnels.size, records: records.length });
+  }
+  if (!authOk(req, url)) return json(res, 401, { code: 401, message: '缺少或错误的 token' });
+
+  if (route === '/list') {
+    const list = [];
+    tunnels.forEach(function (t) { list.push(tunnelView(t)); });
+    return json(res, 200, { code: 0, data: list });
+  }
+
+  if (route === '/close') {
+    const port = Number(url.searchParams.get('port'));
+    if (!closeTunnel(port, '手动关闭')) return json(res, 404, { code: 404, message: '没有这个端口上的隧道' });
+    return json(res, 200, { code: 0, message: '已关闭' });
+  }
+
+  if (route === '/check') {
+    const parsed = parseTarget(url.searchParams.get('target'));
+    if (!parsed) return json(res, 400, { code: 400, message: 'target 格式应为 IP:端口' });
+    const started = Date.now();
+    const sock = net.createConnection({ host: parsed.host, port: parsed.port });
+    const finish = function (ok) {
+      try { sock.destroy(); } catch (e) {}
+      return json(res, 200, { code: 0, reachable: ok, latency_ms: Date.now() - started, target: parsed.host + ':' + parsed.port });
+    };
+    sock.once('connect', function () { finish(true); });
+    sock.once('error', function () { finish(false); });
+    sock.setTimeout(3000, function () { finish(false); });
+    return;
+  }
+
+  let target = '';
+  if (route === '/open') {
+    target = url.searchParams.get('target') || '';
+  } else if (route !== '/') {
+    target = route.replace(/^\//, '');
+  }
+  if (!target) {
+    return json(res, 400, { code: 400, message: '用法：GET /目标IP:端口?ttl=300' });
+  }
+
+  createTunnel(target, url.searchParams.get('ttl')).then(function (r) {
+    const t = r.tunnel;
+    const ips = hostOf();
+    const host = ips[0] || '127.0.0.1';
+    const payload = {
+      proxy_url: 'http://' + host + ':' + t.localPort,
+      target: t.host + ':' + t.port,
+      local_port: t.localPort,
+      ttl: t.ttl,
+      expire_at: stamp(new Date(t.expireAt)),
+      reused: r.reused
+    };
+    if (r.reused) payload.remaining_seconds = Math.max(0, Math.floor((t.expireAt - Date.now()) / 1000));
+    return json(res, r.reused ? 200 : 201, { code: 0, data: payload });
+  }).catch(function (e) {
+    return json(res, 500, { code: 500, message: e.message });
+  });
+}
+
+/* ----------------------------- 启停 ----------------------------- */
+
+function start() {
+  return new Promise(function (resolve, reject) {
+    if (ctrl) return resolve(true);
+    readConfig();
+    loadRecords();
+    if (!pruneTimer) {
+      pruneTimer = setInterval(function () { pruneRecords(); }, 6 * 60 * 60 * 1000);
+      if (pruneTimer.unref) pruneTimer.unref();
+    }
+    ctrl = http.createServer(function (req, res) {
+      try { handle(req, res); } catch (e) { json(res, 500, { code: 500, message: e.message }); }
+    });
+    ctrl.once('error', function (e) {
+      ctrl = null;
+      ctrlError = '控制端口 ' + cfg.port + ' 无法监听：' + e.message;
+      console.log('[proxy] ' + ctrlError);
+      reject(new Error(ctrlError));
+    });
+    ctrl.listen(Number(cfg.port) || DEFAULTS.port, '0.0.0.0', function () {
+      ctrlError = '';
+      console.log('[proxy] 动态端口代理已启动，控制端口 ' + cfg.port + '，端口池 ' + cfg.minPort + '-' + cfg.maxPort + ', TTL ' + cfg.ttl + ' 秒');
+      resolve(true);
+    });
+  });
+}
+
+function stop() {
+  Array.from(tunnels.keys()).forEach(function (p) { closeTunnel(p, '服务停止'); });
+  if (ctrl) {
+    try { ctrl.close(); } catch (e) {}
+    ctrl = null;
+  }
+  console.log('[proxy] 动态端口代理已停止');
+}
+
+async function setEnabled(on) {
+  readConfig();
+  cfg.enabled = !!on;
+  writeConfig();
+  if (cfg.enabled) await start();
+  else stop();
+  return state();
+}
+
+function state() {
+  readConfig();
+  const active = [];
+  tunnels.forEach(function (t) { active.push(tunnelView(t)); });
+  const sevenDays = records.slice(-120).reverse();
+  return {
+    enabled: !!cfg.enabled,
+    running: !!ctrl,
+    error: ctrlError,
+    config: { port: cfg.port, minPort: cfg.minPort, maxPort: cfg.maxPort, ttl: cfg.ttl, token: !!cfg.token },
+    hosts: hostOf(),
+    active: active,
+    records: sevenDays,
+    recordKeepDays: RECORD_KEEP_DAYS
+  };
+}
+
+function bootStart() {
+  readConfig();
+  loadRecords();
+  if (cfg.enabled) return start().catch(function (e) { ctrlError = e.message; return false; });
+  return Promise.resolve(false);
+}
+
+module.exports = { state: state, setEnabled: setEnabled, bootStart: bootStart, stop: stop, pruneRecords: pruneRecords };
