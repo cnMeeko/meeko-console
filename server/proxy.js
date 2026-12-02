@@ -14,7 +14,8 @@ const DIR = path.join(process.env.DATA_DIR || '/data', 'proxy');
 const CONFIG_FILE = path.join(DIR, 'config.json');
 const RECORDS_FILE = path.join(DIR, 'records.jsonl');
 const RECORD_KEEP_DAYS = 7;
-const MAX_TTL = 3600;
+const IDLE_SEC = Number(process.env.MEEKO_IDLE_SEC) || 300;   // 5 分钟没有数据就释放
+const MAX_TTL = 7200;   // 最长存活，防止一直有请求把端口永久占着
 const MAX_TUNNELS = 20;
 const MAX_CONN_PER_TUNNEL = 50;
 
@@ -34,6 +35,7 @@ let ctrlError = '';
 let healing = false;
 let records = [];
 let pruneTimer = null;
+let idleTimer = null;
 const tunnels = new Map();
 
 function pad(n) { return String(n).padStart(2, '0'); }
@@ -106,6 +108,13 @@ function addRecord(item) {
 
 /* ----------------------------- 隧道 ----------------------------- */
 
+// 有连接 / 有数据就续命：空闲 5 分钟才释放
+function touch(t) {
+  if (!t) return;
+  t.lastActiveAt = Date.now();
+  t.expireAt = t.lastActiveAt + t.idleSec * 1000;
+}
+
 function tunnelView(t) {
   const now = Date.now();
   return {
@@ -114,7 +123,8 @@ function tunnelView(t) {
     created_at: stamp(new Date(t.createdAt)),
     expire_at: stamp(new Date(t.expireAt)),
     remaining: Math.max(0, Math.floor((t.expireAt - now) / 1000)),
-    ttl: t.ttl,
+    idle: Math.max(0, Math.floor((now - t.lastActiveAt) / 1000)),
+    ttl: t.idleSec,
     connections: t.connections,
     bytes: t.bytes
   };
@@ -147,7 +157,6 @@ async function pickPort() {
 function closeTunnel(localPort, reason) {
   const t = tunnels.get(localPort);
   if (!t) return false;
-  clearTimeout(t.timer);
   try { t.server.close(); } catch (e) {}
   t.connections = 0;
   t.sockets.forEach(function (s) { try { s.destroy(); } catch (e) {} });
@@ -164,10 +173,8 @@ async function createTunnel(target, ttl) {
   // 同一目标已有隧道就直接复用，避免端口被刷爆
   for (const t of tunnels.values()) {
     if (t.host === parsed.host && t.port === parsed.port) {
-      t.expireAt = Date.now() + sec * 1000;
-      clearTimeout(t.timer);
-      t.timer = setTimeout(function () { closeTunnel(t.localPort, '到期'); }, sec * 1000);
-      addRecord({ target: parsed.host + ':' + parsed.port, local_port: t.localPort, ttl: sec, reused: true });
+      touch(t);
+      addRecord({ target: parsed.host + ':' + parsed.port, local_port: t.localPort, ttl: t.idleSec, reused: true });
       return { tunnel: t, reused: true };
     }
   }
@@ -181,8 +188,11 @@ async function createTunnel(target, ttl) {
     host: parsed.host,
     port: parsed.port,
     ttl: sec,
+    idleSec: IDLE_SEC,
     createdAt: Date.now(),
-    expireAt: Date.now() + sec * 1000,
+    lastActiveAt: Date.now(),
+    hardStopAt: Date.now() + MAX_TTL * 1000,
+    expireAt: Date.now() + IDLE_SEC * 1000,
     connections: 0,
     bytes: 0,
     sockets: new Set(),
@@ -197,6 +207,7 @@ async function createTunnel(target, ttl) {
     }
     t.connections += 1;
     t.sockets.add(client);
+    touch(t);
     const upstream = net.createConnection({ host: t.host, port: t.port });
     t.sockets.add(upstream);
     let closed = false;
@@ -216,8 +227,8 @@ async function createTunnel(target, ttl) {
     });
     client.on('close', done);
     upstream.on('close', done);
-    client.on('data', function (b) { t.bytes += b.length; });
-    upstream.on('data', function (b) { t.bytes += b.length; });
+    client.on('data', function (b) { t.bytes += b.length; touch(t); });
+    upstream.on('data', function (b) { t.bytes += b.length; touch(t); });
     client.pipe(upstream);
     upstream.pipe(client);
   });
@@ -227,7 +238,6 @@ async function createTunnel(target, ttl) {
     t.server.listen(localPort, '0.0.0.0', resolve);
   });
 
-  t.timer = setTimeout(function () { closeTunnel(localPort, '到期'); }, sec * 1000);
   tunnels.set(localPort, t);
   addRecord({ target: t.host + ':' + t.port, local_port: localPort, ttl: sec, reused: false });
   console.log('[proxy] 新建隧道 ' + localPort + ' → ' + t.host + ':' + t.port + '，TTL ' + sec + ' 秒');
@@ -364,7 +374,7 @@ function handle(req, res) {
       proxy_url: 'http://' + host + ':' + t.localPort,
       target: t.host + ':' + t.port,
       local_port: t.localPort,
-      ttl: t.ttl,
+      ttl: t.idleSec,
       expire_at: stamp(new Date(t.expireAt)),
       reused: r.reused
     };
@@ -399,6 +409,20 @@ function start() {
       pruneTimer = setInterval(function () { pruneRecords(); }, 6 * 60 * 60 * 1000);
       if (pruneTimer.unref) pruneTimer.unref();
     }
+    // 每 10 秒扫一次：空闲超过 5 分钟（或存活超过硬上限）的隧道直接关掉
+    if (!idleTimer) {
+      idleTimer = setInterval(function () {
+        const now = Date.now();
+        tunnels.forEach(function (t) {
+          if (now - t.lastActiveAt >= t.idleSec * 1000) {
+            const g = t.idleSec >= 60 ? Math.round(t.idleSec / 60) + ' 分钟' : t.idleSec + ' 秒';
+            closeTunnel(t.localPort, '空闲 ' + g + ' 无数据');
+          }
+          else if (now >= t.hardStopAt) closeTunnel(t.localPort, '达到最长存活时间');
+        });
+      }, 10000);
+      if (idleTimer.unref) idleTimer.unref();
+    }
     ctrl = http.createServer(function (req, res) {
       try { handle(req, res); } catch (e) { json(res, 500, { code: 500, message: e.message }); }
     });
@@ -412,7 +436,7 @@ function start() {
     ctrl.listen(want, '0.0.0.0', function () {
       boundPort = want;
       ctrlError = '';
-      console.log('[proxy] 动态端口代理已启动，控制端口 ' + want + '，端口池 ' + cfg.minPort + '-' + cfg.maxPort + ', TTL ' + cfg.ttl + ' 秒');
+      console.log('[proxy] 动态端口代理已启动，控制端口 ' + want + '，端口池 ' + cfg.minPort + '-' + cfg.maxPort + '，空闲 ' + IDLE_SEC + ' 秒无数据自动释放');
       resolve(true);
     });
   });

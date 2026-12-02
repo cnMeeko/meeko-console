@@ -306,7 +306,7 @@
               <input type="checkbox" id="etProxy"><i></i>
             </label>
           </div>
-          <p class="desc" style="margin:0 0 8px">开启后，局域网里没装 EasyTier 的设备访问 <b>http://本机:控制端口/目标IP:端口</b>，即可拿到一个临时端口穿透到对端子网；到期自动释放，连接记录保留 7 天。</p>
+          <p class="desc" style="margin:0 0 8px">开启后，局域网里没装 EasyTier 的设备访问 <b>http://本机:控制端口/目标IP:端口</b>，即可拿到一个临时端口穿透到对端子网；<b>5 分钟没有数据就自动释放</b>（有访问会续命），连接记录保留 7 天。</p>
           <div class="px-port">
             <span>控制端口</span>
             <input id="etProxyPort" type="number" min="1024" max="65535" inputmode="numeric" placeholder="6666" autocomplete="off">
@@ -648,7 +648,7 @@
             <li>在 EasyTier 卡片打开「自动转发」开关，本机开始监听控制端口（默认 6666，安装时也能设）。</li>
             <li>局域网里没装 EasyTier 的设备，浏览器直接访问 <code>http://本机IP:6666/目标IP[:端口]</code>（不写端口默认 80），会自动跳转到形如 <code>http://本机IP:43224</code> 的临时地址并打开目标页面；用 curl / 脚本调用则返回 JSON。</li>
             <li>用这个临时地址即可访问对端子网服务，RDP 写 <code>/192.168.3.100:3389</code>、SSH 写 <code>/192.168.3.3:22</code>，Web 直接开浏览器。</li>
-            <li>端口从 40000-50000 自动分配；默认 300 秒 TTL，可加 <code>?ttl=600</code>，最长 3600 秒，到期自动释放；同一目标重复访问会复用隧道。</li>
+            <li>端口从 40000-50000 自动分配；<b>连续 5 分钟没有数据流量就自动释放</b>，期间有数据会自动续命（最长存活 2 小时）；同一目标重复访问会复用隧道。</li>
             <li>控制端口可在开关下方「控制端口」输入框直接改（1024-65535），保存立即生效，被占用会自动回滚。</li>
             <li>每次创建 / 复用都会生成连接记录，只保留最近 7 天，面板展示最近 12 条。</li>
           </ol>

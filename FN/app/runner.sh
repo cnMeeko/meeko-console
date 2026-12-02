@@ -32,6 +32,8 @@ export MEEKO_PANEL_PORT="${MEEKO_PANEL_PORT:-9443}"
 export MEEKO_HTTP_PORT="${MEEKO_HTTP_PORT:-8980}"
 export MEEKO_HTTPS_PORT="${MEEKO_HTTPS_PORT:-8443}"
 export MEEKO_CTRL_PORT="${MEEKO_CTRL_PORT:-6666}"
+# 安装向导里填的本机对外 IP（留空则自动识别）
+export MEEKO_LAN_IP="${MEEKO_LAN_IP:-}"
 
 export PORT="${PORT:-9600}"
 export HOST="${HOST:-127.0.0.1}"
