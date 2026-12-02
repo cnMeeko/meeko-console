@@ -2,6 +2,13 @@
 
 版本号以仓库根目录的 [`VERSION`](./VERSION) 为准，镜像标签由 CI 自动按该版本生成。
 
+## 0.3.45 — 2026-12-02
+
+### 修复
+
+- OpenWrt 的 `.ipk` 改为 **tar.gz 外壳**（`debian-binary` + `control.tar.gz` + `data.tar.gz`），与官方 opkg 包一致；之前用 `ar` 打出的 Debian 风格 ipk 在 opkg 里必报 `pkg_init_from_file: Malformed package file`
+- control 文件补上结尾换行，消除 opkg 的 `Missing new line character at end of file` 提示
+
 ## 0.3.44 — 2026-12-02
 
 ### 变更

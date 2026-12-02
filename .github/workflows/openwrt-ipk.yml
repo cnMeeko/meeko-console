@@ -57,10 +57,14 @@ jobs:
           set -euo pipefail
           VERSION="${{ steps.ver.outputs.version }}"
           SUFFIX="${{ matrix.suffix }}"
-          (cd build-ipk/CONTROL && tar -czf ../control.tar.gz .)
-          (cd build-ipk/data && tar -czf ../data.tar.gz .)
+          # control 必须以换行结尾，否则 opkg 解析会报 "Missing new line character"
+          [ -z "$(tail -c1 build-ipk/CONTROL/control)" ] || echo >> build-ipk/CONTROL/control
+          (cd build-ipk/CONTROL && tar --owner=0 --group=0 --numeric-owner -czf ../control.tar.gz .)
+          (cd build-ipk/data && tar --owner=0 --group=0 --numeric-owner -czf ../data.tar.gz .)
           echo 2.0 > build-ipk/debian-binary
-          (cd build-ipk && ar r "meeko-console_${VERSION}_OWRT${SUFFIX}.ipk" debian-binary control.tar.gz data.tar.gz)
+          # OpenWrt 的 opkg 只认「tar.gz 外壳 + 内部三个成员」的 ipk（官方包自 037 213 gzip 头开始），
+          # 用 ar 打出的 Debian 风格 ipk 在 opkg 里会报 Malformed package file。
+          (cd build-ipk && tar --owner=0 --group=0 --numeric-owner -czf "meeko-console_${VERSION}_OWRT${SUFFIX}.ipk" debian-binary control.tar.gz data.tar.gz)
           mkdir -p dist && cp "build-ipk/meeko-console_${VERSION}_OWRT${SUFFIX}.ipk" dist/
           ls -lh dist
 
@@ -71,10 +75,12 @@ jobs:
           SUFFIX="${{ matrix.suffix }}"
           IPK="dist/meeko-console_${VERSION}_OWRT${SUFFIX}.ipk"
           # 先落盘再 grep，避免 tar/ar 因 SIGPIPE 被判失败
-          ar t "$IPK" > /tmp/arlist.txt
+          head -c 2 "$IPK" | od -c | head -1
+          tar -tzf "$IPK" > /tmp/arlist.txt
           cat /tmp/arlist.txt
-          grep -q "debian-binary" /tmp/arlist.txt
-          grep -q "control.tar.gz" /tmp/arlist.txt
+          grep -q "^debian-binary$" /tmp/arlist.txt
+          grep -q "^control.tar.gz$" /tmp/arlist.txt
+          grep -q "^data.tar.gz$" /tmp/arlist.txt
           tar -tzf build-ipk/control.tar.gz > /tmp/ctl.txt
           grep -q "control" /tmp/ctl.txt
           tar -xzf build-ipk/control.tar.gz -O ./control | grep -E "^(Package|Version|Architecture):"

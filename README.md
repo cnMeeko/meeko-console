@@ -582,6 +582,7 @@ CI 里已自动化：`.github/workflows/fnos-fpk.yml` 按 matrix 拉取对应架
 
 ```bash
 # x86 设备
+# OpenWrt / iStoreOS（opkg，含 24.10 内核 6.x）
 opkg install meeko-console_<版本>_OWRTx86.ipk
 
 # arm 设备（通用包）
