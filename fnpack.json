@@ -247,6 +247,23 @@
               "size": 49951987
             }
           }
+        },
+        "0.3.33": {
+          "changelog": "「使用说明」页签点了没反应：页签按钮漏了点击绑定，已补上 tabGuide → switchTab('guide')，现在能正常切到使用说明页。",
+          "updated_at": "2026-12-02T12:07:00+08:00",
+          "os_min_version": "0.9.0",
+          "packages": {
+            "x86": {
+              "download_url": "https://github.com/cnMeeko/meeko-console/releases/download/v0.3.33/meeko-console-client_0.3.33_x86.fpk",
+              "sha256": "e9fda2a5fcd8be82f079b9683fbb37f096ec0ba009b798d3732e9eea8c6d2a3a",
+              "size": 53497888
+            },
+            "arm": {
+              "download_url": "https://github.com/cnMeeko/meeko-console/releases/download/v0.3.33/meeko-console-client_0.3.33_arm.fpk",
+              "sha256": "dac14da63badb889fbf320ece72253bc829c4ec28e0cea920ff773a0e14c6715",
+              "size": 49951668
+            }
+          }
         }
       }
     }

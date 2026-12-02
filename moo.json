@@ -6,7 +6,7 @@
     "distributor": "cnMeeko",
     "generated_by": "fnos-fpk workflow (gen-source-index.py)",
     "description": "Meeko 面板的飞牛原生安装包源（x86 / arm），由 GitHub Action 自动构建与更新。",
-    "updated_at": "2026-12-02T12:03:28+08:00"
+    "updated_at": "2026-12-02T12:07:00+08:00"
   },
   "apps": {
     "meeko-console-client": {
@@ -257,6 +257,25 @@
               "size_mb": 47.64
             }
           }
+        },
+        "0.3.33": {
+          "updated_at": "2026-12-02T12:07:00+08:00",
+          "changelog": "「使用说明」页签点了没反应：页签按钮漏了点击绑定，已补上 tabGuide → switchTab('guide')，现在能正常切到使用说明页。",
+          "os_min_version": "0.9.0",
+          "packages": {
+            "x86": {
+              "download_url": "https://github.com/cnMeeko/meeko-console/releases/download/v0.3.33/meeko-console-client_0.3.33_x86.fpk",
+              "sha256": "e9fda2a5fcd8be82f079b9683fbb37f096ec0ba009b798d3732e9eea8c6d2a3a",
+              "size": 53497888,
+              "size_mb": 51.02
+            },
+            "arm": {
+              "download_url": "https://github.com/cnMeeko/meeko-console/releases/download/v0.3.33/meeko-console-client_0.3.33_arm.fpk",
+              "sha256": "dac14da63badb889fbf320ece72253bc829c4ec28e0cea920ff773a0e14c6715",
+              "size": 49951668,
+              "size_mb": 47.64
+            }
+          }
         }
       },
       "display_name": "Meeko 面板",
@@ -278,11 +297,11 @@
       "preview_urls": [],
       "download_count": 0,
       "first_release_at": "2026-12-01T22:29:48+08:00",
-      "updated_at": "2026-12-02T12:03:28+08:00",
-      "version": "0.3.32",
-      "download_url": "https://github.com/cnMeeko/meeko-console/releases/download/v0.3.32/meeko-console-client_0.3.32_x86.fpk",
-      "sha256": "aacf105ef494cbe5345649c177caafde72e36834582ca0f9bb3f9d55cb17c8bc",
-      "size": 53497923,
+      "updated_at": "2026-12-02T12:07:00+08:00",
+      "version": "0.3.33",
+      "download_url": "https://github.com/cnMeeko/meeko-console/releases/download/v0.3.33/meeko-console-client_0.3.33_x86.fpk",
+      "sha256": "e9fda2a5fcd8be82f079b9683fbb37f096ec0ba009b798d3732e9eea8c6d2a3a",
+      "size": 53497888,
       "size_mb": 51.02,
       "service_port": "9443"
     }
