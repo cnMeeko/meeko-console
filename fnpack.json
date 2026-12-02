@@ -366,6 +366,23 @@
               "size": 49956803
             }
           }
+        },
+        "0.3.42": {
+          "changelog": "6666 被浏览器禁用：Chrome / Edge / Safari 把 6665-6669 列为不安全端口，直接报 ERR_UNSAFE_PORT，页面根本打不开（跟面板、防火墙都无关）。控制口默认端口改为 8666。\n历史配置 6666 / 20000 启动时自动迁到 8666；安装脚本同样迁移。\n新增浏览器禁用端口检测：控制口若被设到 6000 / 6666 / 10080 等端口，面板状态会红字提示 ERR_UNSAFE_PORT，日志也会警告。",
+          "updated_at": "2026-12-02T14:25:20+08:00",
+          "os_min_version": "0.9.0",
+          "packages": {
+            "x86": {
+              "download_url": "https://github.com/cnMeeko/meeko-console/releases/download/v0.3.42/meeko-console-client_0.3.42_x86.fpk",
+              "sha256": "26e1d1b1b33ee0b7ba606ea5ea0747cec0d47d4f5a4a26f1f77341461f3a5a90",
+              "size": 53502848
+            },
+            "arm": {
+              "download_url": "https://github.com/cnMeeko/meeko-console/releases/download/v0.3.42/meeko-console-client_0.3.42_arm.fpk",
+              "sha256": "b1a60b68cf82eff2caa07d1b563f552ba1826792ef81e7f6c57e4cee4f8c8baa",
+              "size": 49957344
+            }
+          }
         }
       }
     }
