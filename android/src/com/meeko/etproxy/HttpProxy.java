@@ -1,0 +1,428 @@
+package com.meeko.etproxy;
+
+import java.io.BufferedInputStream;
+import java.io.BufferedOutputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.InetSocketAddress;
+import java.net.ServerSocket;
+import java.net.Socket;
+import java.nio.charset.Charset;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.regex.Pattern;
+
+/**
+ * 动态端口代理：把 /目标IP:端口/路径 形式的请求，经 EasyTier 的 SOCKS5 隧道转发到虚拟网络里的目标。
+ * <p>
+ * 三种用法：
+ * 1) 浏览器直接访问 http://<手机IP>:8666/192.168.3.3:80/xxx —— 前缀形式；
+ * 2) 把手机设为电脑的 HTTP 代理（IP:8666），访问任意网址 —— 绝对 URI 形式；
+ * 3) CONNECT 隧道（HTTPS）。
+ */
+public class HttpProxy {
+
+    public interface Log {
+        void log(String line);
+    }
+
+    /** 手机当前局域网 IP，服务启动时写入，用于提示与跳转地址 */
+    public static volatile String lanIp = "127.0.0.1";
+
+    private static final Charset LATIN1 = Charset.forName("ISO-8859-1");
+    private static final Pattern HOSTPORT = Pattern.compile("^[A-Za-z0-9._\\-]+(:[0-9]{1,5})?$");
+
+    private final int port;
+    private final int socksPort;
+    private final Log log;
+    private volatile ServerSocket server;
+    private volatile boolean running;
+
+    public HttpProxy(int port, int socksPort, Log log) {
+        this.port = port;
+        this.socksPort = socksPort;
+        this.log = log;
+    }
+
+    public synchronized void start() throws IOException {
+        if (running) return;
+        ServerSocket ss = new ServerSocket();
+        ss.setReuseAddress(true);
+        ss.bind(new InetSocketAddress("0.0.0.0", port), 100);
+        server = ss;
+        running = true;
+        Thread t = new Thread(() -> {
+            log.log("控制端口已监听 0.0.0.0:" + port);
+            while (running) {
+                try {
+                    final Socket s = ss.accept();
+                    Thread h = new Thread(() -> handle(s));
+                    h.setDaemon(true);
+                    h.start();
+                } catch (IOException e) {
+                    if (running) log.log("accept 失败: " + e.getMessage());
+                }
+            }
+        }, "http-proxy-accept");
+        t.start();
+    }
+
+    public synchronized void stop() {
+        running = false;
+        try {
+            if (server != null) server.close();
+        } catch (IOException ignored) {
+        }
+        server = null;
+    }
+
+    public boolean isRunning() {
+        return running;
+    }
+
+    private void handle(Socket client) {
+        Socket upstream = null;
+        try {
+            client.setSoTimeout(30000);
+            InputStream cin = new BufferedInputStream(client.getInputStream());
+            OutputStream cout = new BufferedOutputStream(client.getOutputStream());
+
+            String requestLine = readLine(cin);
+            if (requestLine == null || requestLine.isEmpty()) {
+                client.close();
+                return;
+            }
+            String[] parts = requestLine.split(" ");
+            if (parts.length < 3) {
+                writeSimple(cout, 400, "Bad Request");
+                return;
+            }
+            String method = parts[0];
+            String target = parts[1];
+
+            // 读取请求头
+            Map<String, List<String>> headers = new LinkedHashMap<>();
+            String line;
+            while ((line = readLine(cin)) != null && !line.isEmpty()) {
+                int idx = line.indexOf(':');
+                if (idx <= 0) continue;
+                String name = line.substring(0, idx).trim();
+                String value = line.substring(idx + 1).trim();
+                List<String> list = headers.get(name);
+                if (list == null) {
+                    list = new ArrayList<>();
+                    headers.put(name, list);
+                }
+                list.add(value);
+            }
+
+            if ("CONNECT".equalsIgnoreCase(method)) {
+                String[] hp = splitHostPort(target, 443);
+                upstream = connect(hp[0], Integer.parseInt(hp[1]));
+                cout.write("HTTP/1.1 200 Connection Established\r\n\r\n".getBytes(LATIN1));
+                cout.flush();
+                pumpBoth(client, upstream);
+                return;
+            }
+
+            // 解析目标
+            String host;
+            int targetPort;
+            String path;
+            boolean prefixMode;
+
+            if (target.startsWith("http://") || target.startsWith("https://")) {
+                String rest = target.substring(target.indexOf("://") + 3);
+                int slash = rest.indexOf('/');
+                String hostport = slash >= 0 ? rest.substring(0, slash) : rest;
+                path = slash >= 0 ? rest.substring(slash) : "/";
+                String[] hp = splitHostPort(hostport, 80);
+                host = hp[0];
+                targetPort = Integer.parseInt(hp[1]);
+                prefixMode = false;
+            } else if (target.startsWith("/")) {
+                String p = target.substring(1);
+                String hostport;
+                int slash = p.indexOf('/');
+                boolean hadSlash = slash >= 0;
+                if (hadSlash) {
+                    hostport = p.substring(0, slash);
+                    path = p.substring(slash);
+                } else {
+                    hostport = p;
+                    path = "/";
+                }
+                if (hostport.isEmpty()) {
+                    // 根路径：给出使用说明
+                    String ip = HttpProxy.lanIp;
+                    writeSimple(cout, 200, helpPage(ip));
+                    return;
+                }
+                if (!HOSTPORT.matcher(hostport).matches()) {
+                    writeSimple(cout, 400, "目标格式应为 /IP:端口/路径，例如 /" + HttpProxy.lanIp + ":8666/192.168.3.3:80");
+                    return;
+                }
+                String[] hp = splitHostPort(hostport, 80);
+                host = hp[0];
+                targetPort = Integer.parseInt(hp[1]);
+                prefixMode = true;
+                if (!hadSlash) {
+                    // 与 meeko 相同的 302 补斜杠，保证相对路径可用
+                    String ip = HttpProxy.lanIp;
+                    String loc = "http://" + ip + ":" + port + "/" + hostport + "/";
+                    byte[] body = ("正在跳转 <a href=\"" + loc + "\">" + loc + "</a>").getBytes(Charset.forName("UTF-8"));
+                    cout.write(("HTTP/1.1 302 Found\r\nLocation: " + loc + "\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: "
+                            + body.length + "\r\nConnection: close\r\n\r\n").getBytes(LATIN1));
+                    cout.write(body);
+                    cout.flush();
+                    return;
+                }
+            } else {
+                writeSimple(cout, 400, "不认识的请求目标: " + target);
+                return;
+            }
+
+            upstream = connect(host, targetPort);
+
+            StringBuilder sb = new StringBuilder();
+            sb.append(method).append(' ').append(path).append(" HTTP/1.1\r\n");
+            boolean hostSet = false;
+            for (Map.Entry<String, List<String>> e : headers.entrySet()) {
+                String name = e.getKey();
+                String lower = name.toLowerCase();
+                if (lower.equals("proxy-connection") || lower.equals("connection") || lower.equals("keep-alive")) continue;
+                if (lower.equals("host")) continue;
+                for (String v : e.getValue()) {
+                    sb.append(name).append(": ").append(v).append("\r\n");
+                }
+            }
+            sb.append("Host: ").append(host).append(':').append(targetPort).append("\r\n");
+            sb.append("Connection: close\r\n\r\n");
+            hostSet = true;
+
+            OutputStream uout = new BufferedOutputStream(upstream.getOutputStream());
+            uout.write(sb.toString().getBytes(LATIN1));
+            uout.flush();
+
+            // 响应头 + 响应体原样转发，prefix 模式改写 Location
+            InputStream uin = new BufferedInputStream(upstream.getInputStream());
+            StringBuilder rhead = new StringBuilder();
+            String status = readLine(uin);
+            if (status == null) {
+                writeSimple(cout, 502, "隧道内目标无响应");
+                return;
+            }
+            rhead.append(status).append("\r\n");
+            while ((line = readLine(uin)) != null && !line.isEmpty()) {
+                if (prefixMode && line.toLowerCase().startsWith("location:")) {
+                    String value = line.substring(9).trim();
+                    String rewritten = rewriteLocation(value, host, targetPort);
+                    rhead.append("Location: ").append(rewritten).append("\r\n");
+                    continue;
+                }
+                rhead.append(line).append("\r\n");
+            }
+            rhead.append("Connection: close\r\n\r\n");
+            cout.write(rhead.toString().getBytes(LATIN1));
+            cout.flush();
+
+            // 请求体（若有）与响应体同时搬
+            pumpBoth(client, upstream, cin, uin, cout);
+        } catch (IOException e) {
+            try {
+                OutputStream o = client.getOutputStream();
+                writeSimple(o, 502, "转发失败: " + e.getMessage());
+            } catch (IOException ignored) {
+            }
+            log.log("转发失败: " + e.getMessage());
+        } catch (Throwable t) {
+            log.log("转发异常: " + t);
+        } finally {
+            closeQuietly(upstream);
+            closeQuietly(client);
+        }
+    }
+
+    /** 把上游的绝对跳转地址改写成「前缀 + 目标」形式，供浏览器经本机再跳一次。 */
+    private String rewriteLocation(String value, String host, int targetPort) {
+        String schemePrefix = "http://" + host + ":" + targetPort;
+        String shortPrefix = "http://" + host;
+        String rest = null;
+        if (value.startsWith(schemePrefix)) {
+            rest = value.substring(schemePrefix.length());
+        } else if (targetPort == 80 && value.startsWith(shortPrefix + "/")) {
+            rest = value.substring(shortPrefix.length());
+        }
+        if (rest != null) {
+            String hostport = host + ":" + targetPort;
+            if (rest.isEmpty()) rest = "/";
+            return "/" + hostport + (rest.startsWith("/") ? rest : "/" + rest);
+        }
+        return value;
+    }
+
+    /** 通过 EasyTier 的 SOCKS5 建立到目标的 TCP 连接；socksPort<=0 时直连。 */
+    public Socket connect(String host, int port) throws IOException {
+        if (socksPort <= 0) return direct(host, port);
+        Socket s = new Socket();
+        s.connect(new InetSocketAddress("127.0.0.1", socksPort), 5000);
+        s.setSoTimeout(15000);
+        InputStream in = s.getInputStream();
+        OutputStream out = s.getOutputStream();
+        out.write(new byte[]{5, 1, 0});
+        out.flush();
+        byte[] resp = new byte[2];
+        readFully(in, resp);
+        if (resp[0] != 5 || resp[1] != 0) throw new IOException("SOCKS5 协商失败");
+        byte[] req = new byte[7 + host.getBytes(LATIN1).length];
+        req[0] = 5;
+        req[1] = 1;
+        req[2] = 0;
+        req[3] = 3;
+        byte[] hb = host.getBytes(LATIN1);
+        req[4] = (byte) hb.length;
+        System.arraycopy(hb, 0, req, 5, hb.length);
+        req[5 + hb.length] = (byte) ((port >> 8) & 0xff);
+        req[6 + hb.length] = (byte) (port & 0xff);
+        out.write(req);
+        out.flush();
+        byte[] r4 = new byte[4];
+        readFully(in, r4);
+        if (r4[1] != 0) throw new IOException("SOCKS5 连接被拒绝，code=" + r4[1]);
+        int atyp = r4[3];
+        if (atyp == 1) {
+            readFully(in, new byte[4 + 2]);
+        } else if (atyp == 3) {
+            int len = in.read();
+            if (len < 0) throw new IOException("SOCKS5 响应截断");
+            readFully(in, new byte[len + 2]);
+        } else {
+            readFully(in, new byte[16 + 2]);
+        }
+        s.setSoTimeout(0);
+        return s;
+    }
+
+    private Socket direct(String host, int port) throws IOException {
+        Socket s = new Socket();
+        s.connect(new InetSocketAddress(host, port), 8000);
+        s.setSoTimeout(0);
+        return s;
+    }
+
+    private static String[] splitHostPort(String hostport, int defaultPort) {
+        int idx = hostport.lastIndexOf(':');
+        if (idx > 0 && hostport.indexOf('/') < 0) {
+            try {
+                int p = Integer.parseInt(hostport.substring(idx + 1));
+                return new String[]{hostport.substring(0, idx), String.valueOf(p)};
+            } catch (NumberFormatException ignored) {
+            }
+        }
+        return new String[]{hostport, String.valueOf(defaultPort)};
+    }
+
+    private static void readFully(InputStream in, byte[] buf) throws IOException {
+        int off = 0;
+        while (off < buf.length) {
+            int n = in.read(buf, off, buf.length - off);
+            if (n < 0) throw new IOException("连接提前关闭");
+            off += n;
+        }
+    }
+
+    /** 两个方向同时对拷，任一方向 EOF 即结束。 */
+    private static void pumpBoth(Socket a, Socket b) throws IOException {
+        pumpBoth(a, b, a.getInputStream(), b.getInputStream(), a.getOutputStream());
+    }
+
+    private static void pumpBoth(Socket a, Socket b, InputStream ain, InputStream bin, OutputStream aout) throws IOException {
+        OutputStream bout = b.getOutputStream();
+        Thread up = new Thread(() -> {
+            try {
+                pipe(ain, bout);
+            } catch (IOException ignored) {
+            }
+            try {
+                b.shutdownOutput();
+            } catch (IOException ignored) {
+            }
+        });
+        up.setDaemon(true);
+        up.start();
+        try {
+            pipe(bin, aout);
+        } catch (IOException ignored) {
+        }
+        aout.flush();
+        try {
+            a.shutdownOutput();
+        } catch (IOException ignored) {
+        }
+        try {
+            up.join(3000);
+        } catch (InterruptedException ignored) {
+        }
+    }
+
+    private static void pipe(InputStream in, OutputStream out) throws IOException {
+        byte[] buf = new byte[16384];
+        int n;
+        while ((n = in.read(buf)) > 0) {
+            out.write(buf, 0, n);
+            out.flush();
+        }
+    }
+
+    private static String readLine(InputStream in) throws IOException {
+        ByteArrayOutputStream bos = new ByteArrayOutputStream();
+        int c;
+        while ((c = in.read()) >= 0) {
+            if (c == '\n') {
+                byte[] b = bos.toByteArray();
+                int len = b.length;
+                if (len > 0 && b[len - 1] == '\r') len--;
+                return new String(b, 0, len, LATIN1);
+            }
+            bos.write(c);
+            if (bos.size() > 16384) throw new IOException("请求头过长");
+        }
+        if (bos.size() == 0) return null;
+        return new String(bos.toByteArray(), LATIN1);
+    }
+
+    private static void writeSimple(OutputStream out, int code, String text) throws IOException {
+        String reason = code == 200 ? "OK" : code == 302 ? "Found" : code == 400 ? "Bad Request" : "Bad Gateway";
+        byte[] body = ("<html><meta charset=\"utf-8\"><body style=\"font-family:sans-serif;padding:24px\">"
+                + text + "</body></html>").getBytes(Charset.forName("UTF-8"));
+        StringBuilder sb = new StringBuilder();
+        sb.append("HTTP/1.1 ").append(code).append(' ').append(reason).append("\r\n");
+        sb.append("Content-Type: text/html; charset=utf-8\r\n");
+        sb.append("Content-Length: ").append(body.length).append("\r\n");
+        sb.append("Connection: close\r\n\r\n");
+        out.write(sb.toString().getBytes(LATIN1));
+        out.write(body);
+        out.flush();
+    }
+
+    static String helpPage(String ip) {
+        return "<h2>Meeko 转发</h2>"
+                + "<p>用法：在地址后面接「目标 IP:端口」，例如</p>"
+                + "<p><code>http://" + ip + ":8666/192.168.3.3:80</code></p>"
+                + "<p>手机也可以当作 HTTP 代理：在电脑的代理设置里填 <code>" + ip + ":8666</code>，"
+                + "然后就能访问虚拟网络里的任意地址。</p>"
+                + "<p>目标地址末尾会先跳到「带斜杠」的路径，属于正常现象。</p>";
+    }
+
+    private static void closeQuietly(Socket s) {
+        if (s == null) return;
+        try {
+            s.close();
+        } catch (IOException ignored) {
+        }
+    }
+}
