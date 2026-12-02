@@ -357,53 +357,45 @@ public class MainActivity extends Activity {
                     }
                 }));
         bgBox.addView(Ui.divider(this));
-        LinearLayout battRow = Ui.row(this);
-        battRow.setPadding(0, Ui.dp(this, 12), 0, Ui.dp(this, 4));
-        Button batt = Ui.ghost(this, batteryOptimized() ? "后台白名单已开启 ✓" : "加入后台白名单（关闭电池优化）");
-        batt.setEnabled(!batteryOptimized());
-        batt.setOnClickListener(v -> askBattery());
-        battRow.addView(batt, new LinearLayout.LayoutParams(-1, -2));
-        bgBox.addView(battRow);
+        bgBox.addView(batterySwitchRow());
         rootMine.addView(bgBox);
 
-        rootMine.addView(Ui.sectionTitle(this, "工具"));
+        rootMine.addView(Ui.spacerH(this, 6));
         LinearLayout linkBox = Ui.column(this);
         linkBox.addView(linkRow("运行日志", "查看内核与转发日志 / 复制诊断", v -> openLogOverlay()));
         linkBox.addView(Ui.divider(this));
         linkBox.addView(linkRow("使用说明", "用法、代理设置与网络组说明", v -> openHelpOverlay()));
+        linkBox.addView(Ui.divider(this));
+        linkBox.addView(linkRow("版本更新", "当前 " + UpdateManager.currentVersion(this) + "，检查并安装新版本",
+                v -> openVersionOverlay()));
+        linkBox.addView(Ui.divider(this));
+        linkBox.addView(linkRow("关于", "版本、设备信息、项目地址与反馈入口", v -> openAboutOverlay()));
         rootMine.addView(linkBox);
+    }
 
-        rootMine.addView(Ui.sectionTitle(this, "版本更新"));
-        LinearLayout upCard = Ui.card(this);
-        tvVer = Ui.title(this, "当前版本 " + UpdateManager.currentVersion(this));
-        upCard.addView(tvVer);
-        tvUpdateMsg = Ui.sub(this, "自动依次尝试 直连 → gh-proxy.com → ghfast.top → ghproxy.net，"
-                + "前一个不通自动换下一个，不用手填代理");
-        tvUpdateMsg.setPadding(0, Ui.dp(this, 4), 0, 0);
-        upCard.addView(tvUpdateMsg);
-
-        btnCheck = Ui.primary(this, "检查更新");
-        btnCheck.setTextSize(14);
-        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(-1, -2);
-        clp.topMargin = Ui.dp(this, 10);
-        upCard.addView(btnCheck, clp);
-        btnCheck.setOnClickListener(v -> {
-            if (checking) {
-                Ui.toast(this, "正在检查更新，请稍候…");
-                return;
-            }
-            if (pendingUpdate != null) {
-                doDownload(pendingUpdate);
-            } else {
-                Ui.toast(this, "开始检查更新…");
-                checkUpdate(false);
+    /** 后台白名单：与上面两行同样的开关样式，拨开时跳系统授权 */
+    private View batterySwitchRow() {
+        boolean on = batteryOptimized();
+        LinearLayout r = Ui.row(this);
+        r.setPadding(0, Ui.dp(this, 8), 0, Ui.dp(this, 8));
+        LinearLayout texts = Ui.column(this);
+        texts.addView(Ui.text(this, "后台白名单", 14, Ui.color(this, R.color.text), false));
+        TextView sub = Ui.sub(this, on ? "已加入白名单（已允许后台运行）" : "未加入，拨开右侧开关去系统设置允许");
+        sub.setPadding(0, Ui.dp(this, 2), 0, 0);
+        texts.addView(sub);
+        r.addView(texts, new LinearLayout.LayoutParams(0, -2, 1f));
+        android.widget.Switch sw = new android.widget.Switch(this);
+        sw.setChecked(on);
+        sw.setOnCheckedChangeListener((b, checked) -> {
+            if (checked && !batteryOptimized()) {
+                askBattery();
+            } else if (!checked && batteryOptimized()) {
+                b.setChecked(true);
+                Ui.toast(this, "如需恢复限制，请到系统设置里手动开启电池优化");
             }
         });
-
-        upCard.addView(Ui.divider(this));
-        upCard.addView(Ui.switchRow(this, "启动时自动检查", "每 6 小时最多查一次",
-                UpdateManager.autoCheck(this), (b, checked) -> UpdateManager.setAutoCheck(this, checked)));
-        rootMine.addView(upCard);
+        r.addView(sw);
+        return r;
     }
 
     /** 一行可点击进入全屏页面的链接 */
@@ -411,7 +403,6 @@ public class MainActivity extends Activity {
         LinearLayout row = Ui.row(this);
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setPadding(Ui.dp(this, 12), Ui.dp(this, 12), Ui.dp(this, 12), Ui.dp(this, 12));
-        row.setBackgroundColor(0x00000000);
         LinearLayout col = Ui.column(this);
         col.addView(Ui.text(this, title, 14, Ui.color(this, R.color.text), true));
         TextView d = Ui.sub(this, desc);
@@ -461,6 +452,9 @@ public class MainActivity extends Activity {
         tvLog = null;
         logScroll = null;
         logBox = null;
+        tvVer = null;
+        tvUpdateMsg = null;
+        btnCheck = null;
     }
 
     @Override
@@ -470,6 +464,16 @@ public class MainActivity extends Activity {
             return;
         }
         super.onBackPressed();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (rootMine != null) {
+            // 从系统设置返回后，白名单状态可能已经变了，重建「我的」页
+            rootMine.removeAllViews();
+            buildMinePage();
+        }
     }
 
     private void openLogOverlay() {
@@ -529,12 +533,122 @@ public class MainActivity extends Activity {
                 + "5. 转发设置页可加「手动转发」：一条固定映射 本地端口 → 目标 IP:端口，长期有效、不占虚拟 IP、不会自动释放。\n\n"
                 + "6. 自动转发（路径方式）连接空闲 5 分钟会自动释放，属正常现象。\n\n"
                 + "7. 网络组卡片点一下展开详情，长按可删除；开关控制该组是否参与组网。\n\n"
-                + "8. 我的 → 后台运行：开机自动运行、后台保活、电池优化白名单，三项都开更稳。", 14, Ui.color(this, R.color.text), false);
+                + "8. 我的 → 后台运行：开机自动运行、后台保活、后台白名单，三项都开更稳。", 14, Ui.color(this, R.color.text), false);
         help.setLineSpacing(Ui.dp(this, 4), 1.15f);
         ScrollView sv = new ScrollView(this);
         sv.addView(help);
         body.addView(sv, new LinearLayout.LayoutParams(-1, 0, 1f));
         openOverlay("使用说明", body);
+    }
+
+    private void openVersionOverlay() {
+        LinearLayout body = Ui.column(this);
+        body.setPadding(Ui.dp(this, 16), Ui.dp(this, 14), Ui.dp(this, 16), Ui.dp(this, 24));
+
+        LinearLayout card = Ui.card(this);
+        tvVer = Ui.title(this, "当前版本 " + UpdateManager.currentVersion(this));
+        card.addView(tvVer);
+        tvUpdateMsg = Ui.sub(this, "自动依次尝试 直连 → gh-proxy.com → ghfast.top → ghproxy.net，"
+                + "前一个不通自动换下一个，不用手填代理");
+        tvUpdateMsg.setPadding(0, Ui.dp(this, 4), 0, 0);
+        card.addView(tvUpdateMsg);
+
+        btnCheck = Ui.primary(this, pendingUpdate != null ? "下载并安装 " + pendingUpdate.version : "检查更新");
+        btnCheck.setTextSize(14);
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(-1, -2);
+        clp.topMargin = Ui.dp(this, 12);
+        card.addView(btnCheck, clp);
+        btnCheck.setOnClickListener(v -> {
+            if (checking) {
+                Ui.toast(this, "正在检查更新，请稍候…");
+                return;
+            }
+            if (pendingUpdate != null) {
+                doDownload(pendingUpdate);
+            } else {
+                Ui.toast(this, "开始检查更新…");
+                checkUpdate(false);
+            }
+        });
+
+        card.addView(Ui.divider(this));
+        card.addView(Ui.switchRow(this, "启动时自动检查", "每 6 小时最多查一次",
+                UpdateManager.autoCheck(this), (b, checked) -> UpdateManager.setAutoCheck(this, checked)));
+        body.addView(card);
+        openOverlay("版本更新", body);
+    }
+
+    private void openAboutOverlay() {
+        LinearLayout body = Ui.column(this);
+        body.setPadding(Ui.dp(this, 16), Ui.dp(this, 14), Ui.dp(this, 16), Ui.dp(this, 24));
+
+        LinearLayout card = Ui.card(this);
+        card.setPadding(Ui.dp(this, 14), Ui.dp(this, 14), Ui.dp(this, 14), Ui.dp(this, 14));
+        card.addView(Ui.title(this, "EasyTier 面板"));
+        TextView ver = Ui.sub(this, "版本 " + UpdateManager.currentVersion(this)
+                + "（versionCode " + buildVersionCode() + "）\n包名 com.meeko.etproxy\n"
+                + "内置 EasyTier 内核 2.6.4（arm64-v8a / armeabi-v7a）");
+        ver.setPadding(0, Ui.dp(this, 6), 0, 0);
+        card.addView(ver);
+        body.addView(card);
+
+        body.addView(Ui.spacerH(this, 10));
+        LinearLayout devCard = Ui.card(this);
+        devCard.setPadding(Ui.dp(this, 14), Ui.dp(this, 14), Ui.dp(this, 14), Ui.dp(this, 14));
+        devCard.addView(Ui.title(this, "设备信息"));
+        TextView dev = Ui.sub(this, deviceInfo());
+        dev.setPadding(0, Ui.dp(this, 6), 0, 0);
+        devCard.addView(dev);
+        body.addView(devCard);
+
+        body.addView(Ui.spacerH(this, 10));
+        LinearLayout linkCard = Ui.card(this);
+        linkCard.setPadding(Ui.dp(this, 6), Ui.dp(this, 6), Ui.dp(this, 6), Ui.dp(this, 6));
+        linkCard.addView(linkItem("项目地址", "https://github.com/cnMeeko/meeko-console"));
+        linkCard.addView(Ui.divider(this));
+        linkCard.addView(linkItem("发布记录", "https://github.com/cnMeeko/meeko-console/releases"));
+        linkCard.addView(Ui.divider(this));
+        linkCard.addView(linkItem("问题反馈", "https://github.com/cnMeeko/meeko-console/issues"));
+        body.addView(linkCard);
+        openOverlay("关于", body);
+    }
+
+    private int buildVersionCode() {
+        try {
+            return getPackageManager().getPackageInfo(getPackageName(), 0).versionCode;
+        } catch (Exception e) {
+            return 0;
+        }
+    }
+
+    private String deviceInfo() {
+        String abi = Build.VERSION.SDK_INT >= 21 ? (Build.SUPPORTED_ABIS.length > 0 ? Build.SUPPORTED_ABIS[0] : "未知") : "未知";
+        return "厂商：" + Build.MANUFACTURER + "\n型号：" + Build.MODEL
+                + "\n系统：Android " + Build.VERSION.RELEASE + "（API " + Build.VERSION.SDK_INT + "）"
+                + "\n架构：" + abi
+                + "\n本机 IP：" + HttpProxy.lanIp
+                + "\n控制端口：" + Profiles.ctrlPort(this);
+    }
+
+    private View linkItem(String title, final String url) {
+        LinearLayout row = Ui.row(this);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(Ui.dp(this, 10), Ui.dp(this, 12), Ui.dp(this, 10), Ui.dp(this, 12));
+        LinearLayout col = Ui.column(this);
+        col.addView(Ui.text(this, title, 14, Ui.color(this, R.color.text), true));
+        TextView d = Ui.text(this, url, 12, Ui.color(this, R.color.primary), false);
+        d.setPadding(0, Ui.dp(this, 3), 0, 0);
+        col.addView(d);
+        row.addView(col, new LinearLayout.LayoutParams(0, -2, 1f));
+        row.addView(Ui.text(this, "›", 20, Ui.color(this, R.color.sub), false));
+        row.setOnClickListener(v -> {
+            try {
+                startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
+            } catch (Exception e) {
+                Ui.toast(this, "没有可用的浏览器打开该链接");
+            }
+        });
+        return row;
     }
 
     // ---------------- 按钮 ----------------
@@ -836,30 +950,30 @@ public class MainActivity extends Activity {
     private void checkUpdate(boolean silent) {
         if (checking) return;
         checking = true;
-        if (!silent) {
+        if (!silent && btnCheck != null) {
             btnCheck.setEnabled(false);
             btnCheck.setText("检查中…");
         }
-        tvUpdateMsg.setText("正在检查 " + UpdateManager.currentVersion(this) + " 之后的新版本…");
+        if (tvUpdateMsg != null) tvUpdateMsg.setText("正在检查 " + UpdateManager.currentVersion(this) + " 之后的新版本…");
         UpdateManager.check(this, (info, err) -> {
             checking = false;
-            btnCheck.setEnabled(true);
+            if (btnCheck != null) btnCheck.setEnabled(true);
             if (err != null) {
-                btnCheck.setText(pendingUpdate != null ? "下载并安装 " + pendingUpdate.version : "检查更新");
-                tvUpdateMsg.setText("检查失败：" + err);
+                if (btnCheck != null) btnCheck.setText(pendingUpdate != null ? "下载并安装 " + pendingUpdate.version : "检查更新");
+                if (tvUpdateMsg != null) tvUpdateMsg.setText("检查失败：" + err);
                 if (!silent) Ui.toast(this, "检查失败，稍后再试（会自动换源）");
                 return;
             }
             if (info == null) {
                 pendingUpdate = null;
-                btnCheck.setText("检查更新");
-                tvUpdateMsg.setText("已是最新版本（" + UpdateManager.currentVersion(this) + "）");
+                if (btnCheck != null) btnCheck.setText("检查更新");
+                if (tvUpdateMsg != null) tvUpdateMsg.setText("已是最新版本（" + UpdateManager.currentVersion(this) + "）");
                 if (!silent) Ui.toast(this, "已是最新版本");
                 return;
             }
             pendingUpdate = info;
-            tvUpdateMsg.setText("发现新版本 " + info.version + "，点下面按钮下载安装");
-            btnCheck.setText("下载并安装 " + info.version);
+            if (tvUpdateMsg != null) tvUpdateMsg.setText("发现新版本 " + info.version + "，点下面按钮下载安装");
+            if (btnCheck != null) btnCheck.setText("下载并安装 " + info.version);
             showUpdateDialog(info);
         });
     }
@@ -876,14 +990,16 @@ public class MainActivity extends Activity {
     }
 
     private void doDownload(UpdateManager.Info info) {
-        btnCheck.setEnabled(false);
-        btnCheck.setText("准备下载…");
-        tvUpdateMsg.setText("正在下载 " + info.version + "，前一个源不通会自动换下一个");
+        if (btnCheck != null) {
+            btnCheck.setEnabled(false);
+            btnCheck.setText("准备下载…");
+        }
+        if (tvUpdateMsg != null) tvUpdateMsg.setText("正在下载 " + info.version + "，前一个源不通会自动换下一个");
         new Thread(() -> {
             try {
                 java.io.File f = UpdateManager.download(this, info, (done, total) -> {
                     if (total <= 0) return;
-                    handler.post(() -> btnCheck.setText("下载中 " + (done * 100 / total) + "%"));
+                    handler.post(() -> { if (btnCheck != null) btnCheck.setText("下载中 " + (done * 100 / total) + "%"); });
                 });
                 handler.post(() -> {
                     btnCheck.setEnabled(true);
