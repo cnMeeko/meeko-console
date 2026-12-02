@@ -55,7 +55,9 @@ function readConfig() {
   // 安装向导写的端口（ports.env → MEEKO_CTRL_PORT）优先级最高：
   // 老数据目录里的 config.json 可能还留着旧端口（如 20000），必须以向导为准
   const envPort = Number(process.env.MEEKO_CTRL_PORT);
-  if (Number.isInteger(envPort) && envPort >= 1024 && envPort <= 65535) cfg.port = envPort;
+  const valid = Number.isInteger(envPort) && envPort >= 1024 && envPort <= 65535;
+  if (valid) cfg.port = envPort;
+  else if (Number(cfg.port) === 20000) cfg.port = DEFAULTS.port;   // 历史默认 20000 → 6666
   return cfg;
 }
 

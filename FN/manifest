@@ -1,5 +1,5 @@
 appname               = meeko-console-client
-version               = 0.3.40
+version               = 0.3.41
 display_name          = Meeko 面板
 desc                  = SSL 证书 + DDNS + EasyTier 组网 + NPS 客户端 + 备份还原一体化控制台（飞牛原生应用，免 Docker）
 platform              = x86
@@ -12,4 +12,4 @@ os_min_version        = 0.9.0
 desktop_uidir         = ui
 desktop_applaunchname = meeko-console-client.Application
 ctl_stop              = true
-changelog             = 修复安装向导端口被旧配置覆盖导致 6666 不监听
+changelog             = 旧配置 20000 自动迁到 6666，升级也跑初始化
