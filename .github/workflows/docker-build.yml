@@ -229,7 +229,7 @@ jobs:
         run: |
           set -euo pipefail
           cd assets
-          cat SHA256SUMS-amd64.txt SHA256SUMS-arm64.txt > SHA256SUMS.txt
+          cat SHA256SUMS-amd64.txt SHA256SUMS-arm64.txt > SHA256SUMS-DOCKER.txt
           rm -f SHA256SUMS-amd64.txt SHA256SUMS-arm64.txt
           ls -lh
 
@@ -322,7 +322,7 @@ jobs:
           set -euo pipefail
           gh release upload "${GITHUB_REF_NAME}" \
             assets/*.tar.gz \
-            assets/SHA256SUMS.txt \
+            assets/SHA256SUMS-DOCKER.txt \
             --clobber
           gh release view "${GITHUB_REF_NAME}" --json assets \
             | jq -r '.assets[] | "\(.name)  \(.size) bytes"'
