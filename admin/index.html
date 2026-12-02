@@ -24,7 +24,6 @@
     .tabs { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin:0 0 12px; overflow:visible; scroll-snap-type:none; }
     .tab { padding:11px 8px; font-size:13px; text-align:center; border-radius:10px; line-height:1.3; white-space:normal; }
     .tab.active { box-shadow:0 2px 10px rgba(22,119,255,.3); }
-    .tabs .tab:last-child { grid-column:1 / -1; }
   }
   .ddns-text { width:100%; min-height:120px; padding:12px; border:1px solid var(--line); border-radius:10px; background:#fafbfd; color:#111827; font-family:ui-monospace,SFMono-Regular,Consolas,"Courier New",monospace; font-size:13px; line-height:1.75; resize:vertical; }
   .ddns-text:focus { outline:none; border-color:var(--primary); background:#fff; }
@@ -91,8 +90,10 @@
   .sw i::after { content:""; position:absolute; top:2px; left:2px; width:18px; height:18px; border-radius:50%; background:#fff; transition:left .2s; box-shadow:0 1px 3px rgba(0,0,0,.2); }
   .sw input:checked + i { background:#2563eb; }
   .sw input:checked + i::after { left:20px; }
+  .g-steps { margin:6px 0 0 18px; padding:0; font-size:13px; color:#475569; line-height:1.85; }
+  .g-steps li { margin:0 0 2px; }
   .port-table { border:1px solid #e5eaf1; border-radius:12px; overflow:hidden; background:#fff; }
-  .port-row { display:grid; grid-template-columns:84px 58px 1fr 42px; gap:8px; align-items:center; padding:8px 10px; border-top:1px solid #eef2f7; font-size:12.5px; color:#475569; }
+  .port-row { display:grid; grid-template-columns:84px 62px 1fr 42px; gap:8px; align-items:center; padding:8px 10px; border-top:1px solid #eef2f7; font-size:12.5px; color:#475569; }
   .port-row:first-child { border-top:0; }
   .port-head { background:#f7f9fc; font-weight:600; color:#64748b; font-size:12px; }
   .port-row span { min-width:0; }
@@ -105,7 +106,7 @@
   .port-out { margin:0 0 0 16px; padding:0; font-size:12.5px; color:#475569; line-height:1.7; }
   .port-out li { margin:0; }
   @media (max-width:520px) {
-    .port-row { grid-template-columns:76px 44px 1fr 38px; font-size:12px; padding:7px 8px; gap:6px; }
+    .port-row { grid-template-columns:76px 54px 1fr 38px; column-gap:9px; font-size:12px; padding:7px 8px; gap:6px; }
     .port-head span:nth-child(2) { display:none; }
   }
   .px-port { display:flex; align-items:center; gap:8px; margin:0 0 8px; font-size:12px; color:#475569; }
@@ -239,6 +240,7 @@
       <button class="tab" id="tabEt" type="button">EasyTier 组网</button>
       <button class="tab" id="tabNps" type="button">NPS 内网穿透</button>
       <button class="tab" id="tabBackup" type="button">备份与恢复</button>
+      <button class="tab" id="tabGuide" type="button">使用说明</button>
     </div>
 
     <div id="ddnsPanel">
@@ -561,30 +563,128 @@
           <p class="msg" id="qiniuListMsg"></p>
         </div>
 
-        <div class="ddns-sec">
-          <div class="ddns-sec-title">使用说明 · 端口开放</div>
-          <p class="desc" style="margin:0 0 10px">客户端各功能分别占用下表端口，<b>标「必开」的端口需要在设备防火墙里放行</b>（来源建议限内网 / 可信网段）。没开的端口对应功能会连不上，但不会影响其它功能。</p>
-          <div class="port-table">
-            <div class="port-row port-head"><span>端口</span><span>协议</span><span>用途</span><span>要求</span></div>
-            <div class="port-row"><span><code>9443</code></span><span>TCP</span><span>面板管理页，浏览器访问 <code>http://设备IP:9443</code></span><span class="req must">必开</span></div>
-            <div class="port-row"><span><code>8443</code></span><span>TCP</span><span>HTTPS 站点端口，域名反代与证书签发都走这里（想用 443 可在 Caddyfile 改 https_port）</span><span class="req must">必开</span></div>
-            <div class="port-row"><span><code>8980</code></span><span>TCP</span><span>HTTP→HTTPS 跳转，仅勾选「访问 HTTP 时重定向」后监听（也可改成 80）</span><span class="req">按需</span></div>
-            <div class="port-row"><span><code>11010</code><br><code>11011-11013</code></span><span>TCP+UDP</span><span>EasyTier 组网监听端口；内核会派生相邻端口（wg/ws、quic/wss、faketcp），所以整段一起放行</span><span class="req must">必开</span></div>
-            <div class="port-row"><span><code>20000</code></span><span>TCP</span><span>「自动转发」控制口，开启自动转发后才会监听，面板里可改</span><span class="req">按需</span></div>
-            <div class="port-row"><span><code>40000-50000</code></span><span>TCP</span><span>「自动转发」临时隧道端口池，开启自动转发后使用</span><span class="req">按需</span></div>
-            <div class="port-row"><span><code>15888</code></span><span>TCP</span><span>EasyTier 状态 RPC，只监听 <code>127.0.0.1</code>，用来显示已连接节点</span><span class="req mute">无需</span></div>
-            <div class="port-row"><span><code>9600</code></span><span>TCP</span><span>面板内部端口，只监听 <code>127.0.0.1</code>，由 Caddy 反代</span><span class="req mute">无需</span></div>
+      </div>
+    </div>
+
+    <div id="guidePanel" hidden>
+      <div class="card">
+        <div class="toolbar">
+          <div>
+            <h1 style="font-size:18px">使用说明</h1>
+            <p class="desc" style="margin:0">从登录到各项功能的完整操作步骤，以及需要放行的端口。第一次用按顺序看一遍即可。</p>
           </div>
-          <p class="desc" style="margin:10px 0 6px"><b>出站方向</b>（一般默认放行，若做了出站限流需额外允许）：</p>
+        </div>
+
+        <div class="ddns-sec">
+          <div class="ddns-sec-title">1. 首次登录</div>
+          <ol class="g-steps">
+            <li>浏览器打开 <code>http://设备IP:9443</code>（飞牛桌面也有应用图标，点开即是同一个页面）。</li>
+            <li>默认账号 <code>admin / admin</code>，登录后点右上角「修改账号」立刻改掉密码。</li>
+            <li>顶部页签从左到右依次是：DDNS 动态解析、SSL 证书、EasyTier 组网、NPS 客户端、备份与恢复、使用说明。</li>
+          </ol>
+        </div>
+
+      <div class="ddns-sec">
+        <div class="ddns-sec-title">2. 端口开放</div>
+        <p class="desc" style="margin:0 0 10px">客户端各功能分别占用下表端口，<b>标「必开」的端口需要在设备防火墙里放行</b>（来源建议限内网 / 可信网段）。没开的端口对应功能会连不上，但不会影响其它功能。</p>
+        <div class="port-table">
+          <div class="port-row port-head"><span>端口</span><span>协议</span><span>用途</span><span>要求</span></div>
+          <div class="port-row"><span><code>9443</code></span><span>TCP</span><span>面板管理页，浏览器访问 <code>http://设备IP:9443</code></span><span class="req must">必开</span></div>
+          <div class="port-row"><span><code>8443</code></span><span>TCP</span><span>HTTPS 站点端口，域名反代与证书签发都走这里（想用 443 可在 Caddyfile 改 https_port）</span><span class="req must">必开</span></div>
+          <div class="port-row"><span><code>8980</code></span><span>TCP</span><span>HTTP→HTTPS 跳转，仅勾选「访问 HTTP 时重定向」后监听（也可改成 80）</span><span class="req">按需</span></div>
+          <div class="port-row"><span><code>11010</code><br><code>11011-11013</code></span><span>TCP+UDP</span><span>EasyTier 组网监听端口；内核会派生相邻端口（wg/ws、quic/wss、faketcp），所以整段一起放行</span><span class="req must">必开</span></div>
+          <div class="port-row"><span><code>20000</code></span><span>TCP</span><span>「自动转发」控制口，开启自动转发后才会监听，面板里可改</span><span class="req">按需</span></div>
+          <div class="port-row"><span><code>40000-50000</code></span><span>TCP</span><span>「自动转发」临时隧道端口池，开启自动转发后使用</span><span class="req">按需</span></div>
+          <div class="port-row"><span><code>15888</code></span><span>TCP</span><span>EasyTier 状态 RPC，只监听 <code>127.0.0.1</code>，用来显示已连接节点</span><span class="req mute">无需</span></div>
+          <div class="port-row"><span><code>9600</code></span><span>TCP</span><span>面板内部端口，只监听 <code>127.0.0.1</code>，由 Caddy 反代</span><span class="req mute">无需</span></div>
+        </div>
+        <p class="desc" style="margin:10px 0 6px"><b>出站方向</b>（一般默认放行，若做了出站限流需额外允许）：</p>
+        <ul class="port-out">
+          <li><code>80 / 443</code> TCP：Let's Encrypt 签发与续期、DDNS 服务商 API、七牛云 Kodo 备份、NPS 客户端连接服务端</li>
+          <li><code>11010</code> TCP+UDP 及以上：EasyTier 连接初始节点 / 中继</li>
+          <li>EasyTier 初始节点若用自定义端口（如 <code>1.2.3.4:22022</code>），该端口也要能出站</li>
+        </ul>
+        <p class="desc" style="margin:6px 0 0">放行方式：飞牛「系统设置 → 防火墙」加自定义规则，或 SSH 执行 <code>iptables -I INPUT -p tcp --dport 9443 -j ACCEPT</code>（其余端口同理）；OpenWrt / iStoreOS 在 LuCI「网络 → 防火墙 → 通信规则」放行对应 TCP/UDP 端口。改了控制端口或端口池范围，记得同步改规则。</p>
+      </div>
+
+        <div class="ddns-sec">
+          <div class="ddns-sec-title">3. SSL 证书</div>
+          <ol class="g-steps">
+            <li>进「SSL 证书」页，点右上「添加域名」，填域名（如 <code>www.example.com</code>）。</li>
+            <li>要反代到本机服务就在「反代地址」填 <code>127.0.0.1:8080</code>；只签证书不转发就留空。</li>
+            <li>需要 http 自动跳 https 时勾选「访问 HTTP 时重定向到 HTTPS（301）」；此时 Caddy 会额外监听 8980（或你在 Caddyfile 里设的 <code>http_port</code>）。</li>
+            <li>保存后 Caddy 自动向 Let's Encrypt 申请并每 90 天续期，列表里能看到证书状态与到期时间。</li>
+            <li>域名解析要先指向本机公网 IP（可用本面板的 DDNS），80/443（或 8443）要能通，否则签发失败。</li>
+          </ol>
+        </div>
+
+        <div class="ddns-sec">
+          <div class="ddns-sec-title">4. DDNS 动态解析</div>
+          <ol class="g-steps">
+            <li>进「DDNS 动态解析」页，点「添加服务商」，选阿里云 / 腾讯云 / Cloudflare / Spaceship。</li>
+            <li>填密钥：阿里云、腾讯云填 AccessKey / Secret；Cloudflare 只填 API Token，Secret 留空。</li>
+            <li>IPv4 / IPv6 可分别填公网 IP（留空则自动获取本机出口 IP）与域名，域名一行一个，也可写 <code>主机记录:主域名</code>。</li>
+            <li>保存后会立刻更新一次，之后按设定间隔自动检查；IP 变了自动改解析。</li>
+          </ol>
+        </div>
+
+        <div class="ddns-sec">
+          <div class="ddns-sec-title">5. EasyTier 组网</div>
+          <ol class="g-steps">
+            <li>基础设置只填四项：网络名称、网络密钥、初始节点、虚拟 IPv4。</li>
+            <li>初始节点一行一个，可加多个，前面可带协议（<code>tcp://</code>、<code>udp://</code>、<code>ws://</code>、<code>wss://</code>、<code>quic://</code>、<code>wg://</code>）；不写协议默认按 tcp。</li>
+            <li>虚拟 IPv4 <b>留空即由服务端 DHCP 自动分配</b>；要固定就填服务端网段内的地址。</li>
+            <li>点「保存并启动」，卡片上方显示运行状态与内核版本；「已连接节点」每 8 秒刷新，能看到对端主机名、虚拟 IP、延迟、丢包、协议、流量。</li>
+            <li>需要更细控制就点「高级设置」：私有模式、不创建 TUN、禁用 P2P、延迟优先、QUIC/KCP 代理、子网代理等，均为勾选生效的复选框。</li>
+            <li>改了网络名 / 密钥 / 节点后要点「保存并启动」或「重启」才会生效；「停止」会断开组网。</li>
+          </ol>
+        </div>
+
+        <div class="ddns-sec">
+          <div class="ddns-sec-title">6. 自动转发（动态端口代理）</div>
+          <ol class="g-steps">
+            <li>在 EasyTier 卡片打开「自动转发」开关，本机开始监听控制端口（默认 20000）。</li>
+            <li>局域网里没装 EasyTier 的设备访问 <code>http://本机IP:20000/目标IP:端口</code>，会返回 <code>http://本机IP:43224</code> 这样的临时地址。</li>
+            <li>用返回的地址即可访问对端子网服务，RDP 写 <code>/192.168.3.100:3389</code>、SSH 写 <code>/192.168.3.3:22</code>，Web 直接开浏览器。</li>
+            <li>端口从 40000-50000 自动分配；默认 300 秒 TTL，可加 <code>?ttl=600</code>，最长 3600 秒，到期自动释放；同一目标重复访问会复用隧道。</li>
+            <li>控制端口可在开关下方「控制端口」输入框直接改（1024-65535），保存立即生效，被占用会自动回滚。</li>
+            <li>每次创建 / 复用都会生成连接记录，只保留最近 7 天，面板展示最近 12 条。</li>
+          </ol>
+        </div>
+
+        <div class="ddns-sec">
+          <div class="ddns-sec-title">7. NPS 客户端</div>
+          <ol class="g-steps">
+            <li>「服务端地址」填 <code>1.2.3.4:8024</code>（服务端所在公网地址 + 桥接端口）。</li>
+            <li>「vkey」填服务端「客户端」列表里给这个客户端的 key。</li>
+            <li>连接方式选 tcp（默认）或 kcp / websocket，按服务端配置选。</li>
+            <li>点「保存并启动」，状态变为运行中即连上；下方日志能看到连上与隧道建立过程。</li>
+            <li>隧道本身（TCP / UDP 映射）在服务端面板配置，本机不需要填。</li>
+          </ol>
+        </div>
+
+        <div class="ddns-sec">
+          <div class="ddns-sec-title">8. 备份与恢复</div>
+          <ol class="g-steps">
+            <li>本地备份：进「备份与恢复」页点「导出备份到本地」，得到一个 <code>.tar.gz</code>；恢复时选文件后点「导入并恢复」。</li>
+            <li>七牛云备份：先填 AccessKey、SecretKey、Bucket、存储区域、下载域名 Domain，对象前缀默认 <code>ssl-console-client-backup/</code>，保存配置。</li>
+            <li>点「上传当前备份到七牛云」，云端会多一个带时间戳的对象；「刷新列表」可看到云端备份。</li>
+            <li>恢复选云端某一条即可覆盖当前配置；备份包含账号、域名、DDNS、EasyTier、NPS 客户端与隧道配置。</li>
+            <li>恢复后建议重启一次面板，让 Caddy 与各服务按新配置重新加载。</li>
+          </ol>
+        </div>
+
+        <div class="ddns-sec">
+          <div class="ddns-sec-title">9. 日志与记录</div>
           <ul class="port-out">
-            <li><code>80 / 443</code> TCP：Let's Encrypt 签发与续期、DDNS 服务商 API、七牛云 Kodo 备份、NPS 客户端连接服务端</li>
-            <li><code>11010</code> TCP+UDP 及以上：EasyTier 连接初始节点 / 中继</li>
-            <li>EasyTier 初始节点若用自定义端口（如 <code>1.2.3.4:22022</code>），该端口也要能出站</li>
+            <li>各功能日志按天写到数据目录 <code>logs/&lt;功能&gt;-YYYY-MM-DD.log</code>，只保留最近 <b>3 天</b>，启动时与每 6 小时自动清理。</li>
+            <li>EasyTier、NPS 客户端页面底部也有实时日志，排错先看这里。</li>
+            <li>自动转发连接记录只保留 <b>7 天</b>。</li>
           </ul>
-          <p class="desc" style="margin:6px 0 0">放行方式：飞牛「系统设置 → 防火墙」加自定义规则，或 SSH 执行 <code>iptables -I INPUT -p tcp --dport 9443 -j ACCEPT</code>（其余端口同理）；OpenWrt / iStoreOS 在 LuCI「网络 → 防火墙 → 通信规则」放行对应 TCP/UDP 端口。改了控制端口或端口池范围，记得同步改规则。</p>
         </div>
       </div>
     </div>
+
   </div>
 </div>
 
@@ -773,7 +873,8 @@
     ssl: '证书由服务器上的 Caddy 自动向 Let\'s Encrypt 申请并续期（90 天）。添加或修改域名后自动生效。',
     et: '内置 EasyTier 节点：配置网络名与密码，在「初始节点」里可添加多个服务端地址（协议可选 tcp/udp/ws/wss/quic/wg）；高级设置里用复选框开关 P2P、TUN、加密、QUIC/KCP 代理等，并支持端口转发。',
     nps: '内置 NPS 服务端：客户端用 vkey 连上桥接端口后，把内网 TCP / UDP 服务映射到服务器。',
-    backup: '支持本地导入 / 导出配置，以及七牛云 Kodo 对象存储备份；NPS 的客户端与隧道数据一并备份。'
+    backup: '支持本地导入 / 导出配置，以及七牛云 Kodo 对象存储备份；NPS 的客户端与隧道数据一并备份。',
+    guide: '所有功能的操作步骤与需要放行的端口都集中在这一页，首次使用按顺序看一遍即可。'
   };
 
   function switchTab(name) {
@@ -781,22 +882,25 @@
     var et = name === 'et';
     var nps = name === 'nps';
     var backup = name === 'backup';
+    var guide = name === 'guide';
     if (nps && isClient) {
       $('pageHint').textContent = '作为 NPS 客户端连接远端服务端：隧道在服务端配置，本机填服务端地址和 vkey 即可。';
     } else if (PAGE_HINTS[name]) {
       $('pageHint').textContent = PAGE_HINTS[name];
     }
-    $('tabSsl').classList.toggle('active', !ddns && !et && !nps && !backup);
+    $('tabSsl').classList.toggle('active', !ddns && !et && !nps && !backup && !guide);
     $('tabDdns').classList.toggle('active', ddns);
     $('tabEt').classList.toggle('active', et);
     $('tabNps').classList.toggle('active', nps);
     $('tabBackup').classList.toggle('active', backup);
-    $('sslPanel').hidden = ddns || et || nps || backup;
+    $('tabGuide').classList.toggle('active', guide);
+    $('sslPanel').hidden = ddns || et || nps || backup || guide;
     $('ddnsPanel').hidden = !ddns;
     $('etPanel').hidden = !et;
     $('npsPanel').hidden = !(nps && !isClient);
     $('npcPanel').hidden = !(nps && isClient);
     $('backupPanel').hidden = !backup;
+    $('guidePanel').hidden = !guide;
     if (ddns && !ddnsLoaded) {
       loadDdns();
       ddnsLoaded = true;
