@@ -206,6 +206,56 @@ public class ProxyService extends Service {
         }
     }
 
+    /**
+     * 安卓上没有 /etc/resolv.conf，内核自带的域名解析经常 "resolve timeout"，
+     * 这里先用系统 DNS 把节点域名解析成 IP，再交给内核。
+     */
+    String resolvePeer(String uri) {
+        try {
+            int i = uri.indexOf("://");
+            String scheme = i > 0 ? uri.substring(0, i + 3) : "";
+            String rest = i > 0 ? uri.substring(i + 3) : uri;
+            int slash = rest.indexOf('/');
+            String authority = slash >= 0 ? rest.substring(0, slash) : rest;
+            String path = slash >= 0 ? rest.substring(slash) : "";
+            String host = authority;
+            String portPart = "";
+            if (authority.startsWith("[")) {
+                int e = authority.indexOf(']');
+                if (e < 0) return uri;
+                host = authority.substring(1, e);
+                portPart = authority.substring(e + 1);
+            } else {
+                int c = authority.lastIndexOf(':');
+                if (c > 0) {
+                    host = authority.substring(0, c);
+                    portPart = authority.substring(c);
+                }
+            }
+            if (host.isEmpty()) return uri;
+            // 已经是 IP 就不用解析
+            if (host.matches("[0-9.]+") || host.contains(":")) return uri;
+            java.net.InetAddress[] all = java.net.InetAddress.getAllByName(host);
+            java.net.InetAddress pick = null;
+            for (java.net.InetAddress a : all) {
+                if (a instanceof java.net.Inet4Address) {
+                    pick = a;
+                    break;
+                }
+            }
+            if (pick == null) pick = all[0];
+            String ip = pick.getHostAddress();
+            if (pick instanceof java.net.Inet6Address) ip = "[" + ip + "]";
+            String out = scheme + ip + portPart + path;
+            if (!out.equals(uri)) log("节点域名解析: " + uri + " -> " + out);
+            return out;
+        } catch (Exception e) {
+            log("节点域名解析失败（" + uri + "）：" + e.getClass().getSimpleName()
+                    + "，内核会自己再试一次");
+            return uri;
+        }
+    }
+
     /** 端口是否没人占用（临时 bind 一下就关掉） */
     static boolean portFree(int port) {
         java.net.ServerSocket ss = null;
@@ -410,6 +460,7 @@ public class ProxyService extends Service {
             log("[" + p.title() + "] 没有填初始节点，只能等别人来连；连不上时先补一个可达的 节点:11010");
         }
         if (!peers.isEmpty()) {
+            for (int i = 0; i < peers.size(); i++) peers.set(i, resolvePeer(peers.get(i)));
             cmd.add("--peers");
             cmd.add(String.join(",", peers));
         }
