@@ -363,8 +363,11 @@ public class ProxyService extends Service {
             cmd.add(p.secret.trim());
         }
         List<String> peers = p.peerList();
-        if (peers.isEmpty()) {
-            log("[" + p.title() + "] 没有填初始节点，只能等别人来连；连不上时先补一个可达的 tcp://节点:11010");
+        if (peers.isEmpty() && p.peers != null && !p.peers.trim().isEmpty()) {
+            log("[" + p.title() + "] 初始节点格式有误，已跳过：" + p.peers
+                    + "（正确写法 bm35.cn:11010 或 tcp://bm35.cn:11010）");
+        } else if (peers.isEmpty()) {
+            log("[" + p.title() + "] 没有填初始节点，只能等别人来连；连不上时先补一个可达的 节点:11010");
         }
         if (!peers.isEmpty()) {
             cmd.add("--peers");
@@ -567,8 +570,12 @@ public class ProxyService extends Service {
             if (!s.virtualIp.isEmpty()) sb.append(" ").append(s.virtualIp);
             if (s.peers > 0) sb.append(" 节点").append(s.peers);
         }
-        statusText = aliveCount + "/" + st.size() + " 组在线 · 端口 " + ctrlPort + " · " + lanIp
-                + (sb.length() > 0 ? " · " + sb : "");
+        if (aliveCount == 0) {
+            statusText = "内核未运行（0/" + st.size() + "）· 端口 " + ctrlPort + " · 看日志找原因";
+        } else {
+            statusText = aliveCount + "/" + st.size() + " 组在线 · 端口 " + ctrlPort + " · " + lanIp
+                    + (sb.length() > 0 ? " · " + sb : "");
+        }
         notifyStatus(statusText);
     }
 
@@ -618,7 +625,14 @@ public class ProxyService extends Service {
         }
     }
 
+    private boolean reconnecting = false;
+
     private void stopAll() {
+        stopAll(false);
+    }
+
+    private void stopAll(boolean quiet) {
+        reconnecting = quiet;
         running = false;
         stopWatchdog();
         if (proxy != null) {

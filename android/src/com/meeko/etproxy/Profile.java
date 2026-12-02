@@ -80,16 +80,85 @@ public class Profile {
         return networkName != null && !networkName.trim().isEmpty();
     }
 
+    /**
+     * 初始节点解析，容忍常见手写格式：
+     * bm35.cn / bm35.cn:11010 / tcp://bm35.cn / tcp://bm35.cn:11010 / "bm35.cn 11010" / "bm35.cn,tcp://:11010"
+     * 没写端口默认 11010；纯端口或 ":端口" 会补到上一个主机上，避免生成 tcp://:11010 这种空主机。
+     */
     public List<String> peerList() {
         List<String> out = new ArrayList<>();
         if (peers == null) return out;
-        for (String raw : peers.split("[,，;；\\n\\s]+")) {
-            String p = raw.trim();
-            if (p.isEmpty()) continue;
-            if (!p.contains("://")) p = "tcp://" + p;
-            out.add(p);
+        String norm = peers.replace('，', ',').replace('；', ',').replace(';', ',');
+        String[] tokens = norm.split("[,|\\s]+");
+        String lastHost = null;
+        for (String rawToken : tokens) {
+            String token = rawToken.trim();
+            if (token.isEmpty()) continue;
+
+            // 纯端口：贴到上一个主机上
+            if (token.matches("[0-9]{1,5}")) {
+                if (lastHost != null) {
+                    out.set(out.size() - 1, withPort(out.get(out.size() - 1), token));
+                }
+                continue;
+            }
+            // ":端口" 这种，贴到上一个主机上
+            if (token.matches(":[0-9]{1,5}")) {
+                if (lastHost != null) {
+                    out.set(out.size() - 1, withPort(out.get(out.size() - 1), token.substring(1)));
+                }
+                continue;
+            }
+
+            String scheme = "tcp";
+            String body = token;
+            int idx = token.indexOf("://");
+            if (idx > 0) {
+                scheme = token.substring(0, idx).toLowerCase();
+                if (!scheme.equals("tcp") && !scheme.equals("udp") && !scheme.equals("ws")
+                        && !scheme.equals("wss") && !scheme.equals("quic") && !scheme.equals("wg")) {
+                    scheme = "tcp";
+                    body = token;
+                } else {
+                    body = token.substring(idx + 3);
+                }
+            }
+            body = body.trim();
+            if (body.isEmpty()) continue;
+            if (body.startsWith(":")) {
+                // tcp://:11010 这种，前面主机为空，只能丢弃
+                continue;
+            }
+            boolean webSocket = scheme.equals("ws") || scheme.equals("wss");
+            if (webSocket) {
+                // ws/wss 走标准端口与路径，别乱补 11010
+                String full0 = scheme + "://" + body;
+                out.add(full0);
+                lastHost = full0;
+                continue;
+            }
+            int slash = body.indexOf('/');
+            String authority = slash > 0 ? body.substring(0, slash) : body;
+            String tail = slash > 0 ? body.substring(slash) : "";
+            if (!authority.contains(":")) authority = authority + ":11010";
+            String full = scheme + "://" + authority + tail;
+            out.add(full);
+            lastHost = full;
         }
         return out;
+    }
+
+    private static String withPort(String full, String port) {
+        int i = full.lastIndexOf(':');
+        int slash = full.indexOf("://");
+        if (i > slash + 2 && full.indexOf(']') < 0) return full.substring(0, i) + ":" + port;
+        if (full.endsWith("]")) return full + ":" + port;
+        return full + ":" + port;
+    }
+
+    /** 原始输入里有内容但解析不出可用节点时，给界面提示用 */
+    public boolean peersInvalid() {
+        return peers != null && !peers.trim().isEmpty() && peerList().isEmpty();
     }
 
     public List<String> subnetList() {

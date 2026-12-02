@@ -86,7 +86,7 @@ public class ProfileActivity extends Activity {
         base.addView(Ui.field(this, "网络密钥（EasyTier network secret）", etSecret));
         base.addView(Ui.spacerH(this, 10));
 
-        etPeers = Ui.inputMulti(this, "tcp://节点1:11010，多个用逗号或换行分隔", 3);
+        etPeers = Ui.inputMulti(this, "bm35.cn:11010（可只写域名，默认 11010）；多个用逗号分隔", 3);
         base.addView(Ui.field(this, "初始节点（peers，可填域名/IP:端口）", etPeers));
         root.addView(base);
 
@@ -168,6 +168,10 @@ public class ProfileActivity extends Activity {
         }
         p.secret = etSecret.getText().toString().trim();
         p.peers = etPeers.getText().toString().trim();
+        if (p.peersInvalid()) {
+            Ui.toast(this, "初始节点格式不对，写成 主机:端口，例如 bm35.cn:11010");
+            return;
+        }
         p.ipv4 = etIpv4.getText().toString().trim();
         p.subnetProxy = etSubnet.getText().toString().trim();
         p.listenPort = parseInt(etListen.getText().toString(), 11010);
