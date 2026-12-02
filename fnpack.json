@@ -298,6 +298,23 @@
               "size": 49955388
             }
           }
+        },
+        "0.3.38": {
+          "changelog": "自动转发的临时隧道改为空闲释放：连续 5 分钟没有任何数据就释放该端口，期间有访问/流量会自动续命（最长存活 2 小时），不再是「开出来 300 秒后不管有没有人用都关」。\n安装向导里「本机对外 IP」现在会真正传给面板（MEEKO_LAN_IP），跳转地址与自检优先用它。",
+          "updated_at": "2026-12-02T13:17:14+08:00",
+          "os_min_version": "0.9.0",
+          "packages": {
+            "x86": {
+              "download_url": "https://github.com/cnMeeko/meeko-console/releases/download/v0.3.38/meeko-console-client_0.3.38_x86.fpk",
+              "sha256": "6dd0f7958801fa7ee6643b565e7c0098e9a2209810ea1a2d00b8db0c3cbe1890",
+              "size": 53501848
+            },
+            "arm": {
+              "download_url": "https://github.com/cnMeeko/meeko-console/releases/download/v0.3.38/meeko-console-client_0.3.38_arm.fpk",
+              "sha256": "9768f221ae6bf750a226f24e6c15ff840f3c77ca58cb496f68c5b7714485a717",
+              "size": 49958057
+            }
+          }
         }
       }
     }
