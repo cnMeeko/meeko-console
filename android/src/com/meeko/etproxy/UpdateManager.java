@@ -34,8 +34,12 @@ public class UpdateManager {
     public static final String KEY_LAST_CHECK = "update_last_check";
     public static final String REPO = "cnMeeko/meeko-console";
     public static final String TAG_PREFIX = "android-v";
-    /** 直连 GitHub 常被墙，依次再试几个镜像加速前缀；也可在设置里填自己的代理 */
-    public static final String[] MIRRORS = {"", "https://gh-proxy.com/", "https://ghfast.top/"};
+    public static final String KEY_MIRROR = "update_mirror";
+    /** 更新源：0=自动依次尝试，1=直连，2..=固定某个加速站 */
+    public static final String[] MIRROR_NAMES = {"自动", "直连", "gh-proxy.com", "ghfast.top", "ghproxy.net"};
+    public static final String[] MIRROR_PREFIX = {
+            "", "", "https://gh-proxy.com/", "https://ghfast.top/", "https://ghproxy.net/"
+    };
 
     public static class Info {
         public String version = "";
@@ -217,11 +221,34 @@ public class UpdateManager {
         }
     }
 
+    // ---------- 更新源 ----------
+
+    public static int mirrorIndex(Context c) {
+        int i = sp(c).getInt(KEY_MIRROR, 0);
+        return (i < 0 || i >= MIRROR_NAMES.length) ? 0 : i;
+    }
+
+    public static void setMirrorIndex(Context c, int i) {
+        sp(c).edit().putInt(KEY_MIRROR, i).apply();
+    }
+
+    public static String mirrorLabel(Context c) {
+        return MIRROR_NAMES[mirrorIndex(c)];
+    }
+
+    private static String[] mirrors(Context c) {
+        int i = mirrorIndex(c);
+        if (i == 0) {
+            return new String[]{"", "https://gh-proxy.com/", "https://ghfast.top/", "https://ghproxy.net/"};
+        }
+        return new String[]{MIRROR_PREFIX[i]};
+    }
+
     // ---------- 网络：直连 -> 用户代理 -> 本机转发端口 ----------
 
     private static HttpURLConnection open(String url, Context c) throws Exception {
         Exception last = null;
-        for (String m : MIRRORS) {
+        for (String m : mirrors(c)) {
             String target = m + url;
             last = null;
             for (Proxy p : proxies(c)) {

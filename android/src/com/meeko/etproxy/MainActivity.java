@@ -37,6 +37,7 @@ public class MainActivity extends Activity {
     private TextView tvVer, tvUpdateMsg;
     private Button btnCheck;
     private UpdateManager.Info pendingUpdate;
+    private final java.util.List<TextView> mirrorChips = new java.util.ArrayList<>();
     private final Handler handler = new Handler();
     private String lastGroupSignature = "";
     private boolean logExpanded = false;
@@ -176,6 +177,35 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         plp.topMargin = Ui.dp(this, 10);
         upCard.addView(proxyField, plp);
+
+        // 更新源：自动 / 直连 / 各加速站，点一下切换
+        LinearLayout srcRow = Ui.row(this);
+        srcRow.setPadding(0, Ui.dp(this, 10), 0, 0);
+        srcRow.addView(Ui.text(this, "更新源", 12, Ui.color(this, R.color.sub), false));
+        android.widget.HorizontalScrollView hsv = new android.widget.HorizontalScrollView(this);
+        hsv.setHorizontalScrollBarEnabled(false);
+        LinearLayout srcChips = Ui.row(this);
+        srcChips.setPadding(Ui.dp(this, 8), 0, 0, 0);
+        for (int i = 0; i < UpdateManager.MIRROR_NAMES.length; i++) {
+            final int idx = i;
+            TextView t = Ui.chip(this, UpdateManager.MIRROR_NAMES[i], Ui.color(this, R.color.sub));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            lp.rightMargin = Ui.dp(this, 6);
+            t.setLayoutParams(lp);
+            t.setOnClickListener(v -> {
+                UpdateManager.setMirrorIndex(this, idx);
+                styleMirrorChips();
+                tvUpdateMsg.setText("更新源：" + UpdateManager.MIRROR_NAMES[idx]
+                        + (idx == 0 ? "（直连→gh-proxy→ghfast→ghproxy.net）" : ""));
+            });
+            mirrorChips.add(t);
+            srcChips.addView(t);
+        }
+        hsv.addView(srcChips);
+        srcRow.addView(hsv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        upCard.addView(srcRow);
+        styleMirrorChips();
 
         btnCheck = Ui.primary(this, "检查更新");
         btnCheck.setTextSize(14);
@@ -406,6 +436,20 @@ public class MainActivity extends Activity {
                 startActivity(new Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS));
             } catch (Exception ignored) {
                 Ui.toast(this, "请在系统设置里允许后台运行");
+            }
+        }
+    }
+
+    private void styleMirrorChips() {
+        int sel = UpdateManager.mirrorIndex(this);
+        for (int i = 0; i < mirrorChips.size(); i++) {
+            TextView t = mirrorChips.get(i);
+            if (i == sel) {
+                t.setBackground(Ui.bg(this, R.drawable.chip));
+                t.setTextColor(Ui.color(this, R.color.primary));
+            } else {
+                t.setBackground(Ui.bg(this, R.drawable.btn_ghost));
+                t.setTextColor(Ui.color(this, R.color.sub));
             }
         }
     }

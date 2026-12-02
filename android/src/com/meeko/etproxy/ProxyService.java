@@ -206,6 +206,24 @@ public class ProxyService extends Service {
         }
     }
 
+    /** 端口是否没人占用（临时 bind 一下就关掉） */
+    static boolean portFree(int port) {
+        java.net.ServerSocket ss = null;
+        try {
+            ss = new java.net.ServerSocket();
+            ss.setReuseAddress(true);
+            ss.bind(new java.net.InetSocketAddress("0.0.0.0", port), 1);
+            return true;
+        } catch (Exception e) {
+            return false;
+        } finally {
+            if (ss != null) try {
+                ss.close();
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
     /** 端口被自己监听成功才会是 true；用于判断内核是否真的起来了 */
     static boolean portOpen(int port) {
         java.net.Socket s = new java.net.Socket();
@@ -306,12 +324,34 @@ public class ProxyService extends Service {
         java.util.Set<Integer> usedPorts = new java.util.HashSet<>();
         for (Profile p0 : list) {
             Profile p = p0.copy();
-            // 多组同时监听会抢同一个端口，冲突的组自动改为「不监听，只主动出站」
+            // 多组抢端口、或端口被别的 App/残留内核占用：先往后找空闲端口，实在没有才只出站
             if (p.listenPort > 0) {
-                if (!usedPorts.add(p.listenPort)) {
-                    log("[" + p.title() + "] 监听端口 " + p.listenPort + " 已被其他组占用，本组改为仅出站");
+                int base = p.listenPort;
+                int candidate = base;
+                boolean found = false;
+                for (int k = 0; k < 10; k++) {
+                    candidate = base + k;
+                    if (candidate > 65535) break;
+                    if (usedPorts.contains(candidate) || !portFree(candidate)) continue;
+                    found = true;
+                    break;
+                }
+                if (found) {
+                    if (candidate != base) {
+                        log("[" + p.title() + "] 监听端口 " + base + " 被占用，改用 " + candidate);
+                    }
+                    usedPorts.add(candidate);
+                    p.listenPort = candidate;
+                } else {
+                    log("[" + p.title() + "] 监听端口 " + base + " 附近都被占用，本组改为仅出站（不影响访问别人）");
                     p.listenPort = 0;
                 }
+            }
+            // SOCKS5 本地端口也顺手避让一下
+            int guard = 0;
+            while (!portFree(p.socksPort) && guard++ < 20) {
+                p.socksPort++;
+                if (p.socksPort > 65535) p.socksPort = 1080;
             }
             NetState st = new NetState();
             st.id = p.id;
@@ -462,6 +502,14 @@ public class ProxyService extends Service {
                 while ((line = r.readLine()) != null) {
                     log("[" + p.title() + "] " + line);
                     parseLine(line, st);
+                    if (line.contains("Address in use") && s.profile.listenPort > 0) {
+                        s.profile.listenPort = 0;
+                        log("[" + p.title() + "] 监听端口被占用，改为仅出站，马上重连");
+                        try {
+                            proc.destroy();
+                        } catch (Exception ignored) {
+                        }
+                    }
                 }
             } catch (Exception ignored) {
             }
