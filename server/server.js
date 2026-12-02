@@ -405,6 +405,15 @@ async function handle(req, res, route, url) {
     return send(res, 200, proxy.state());
   }
 
+  if (route === '/easytier/proxy/probe' && req.method === 'GET') {
+    try {
+      const u = new URL(req.url, 'http://127.0.0.1');
+      return send(res, 200, await proxy.probe(u.searchParams.get('target') || ''));
+    } catch (e) {
+      return send(res, 500, { message: e.message });
+    }
+  }
+
   if (route === '/easytier/proxy/selfcheck' && req.method === 'GET') {
     try {
       return send(res, 200, await proxy.selfCheck());

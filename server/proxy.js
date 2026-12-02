@@ -259,9 +259,36 @@ function json(res, code, data) {
 }
 
 function hostOf() {
-  const list = [];
-  NetInterfaces().forEach(function (ip) { if (ip) list.push(ip); });
-  return list;
+  return NetInterfaces();
+}
+
+// 排序：192.168/16 优先，其次 10/8、172.16/12，最后其它；跳过 169.254 链路本地
+function scoreIp(ip) {
+  if (/^169\.254\./.test(ip)) return -10;
+  if (/^192\.168\./.test(ip)) return 100;
+  if (/^10\./.test(ip)) return 80;
+  if (/^172\.(1[6-9]|2[0-9]|3[01])\./.test(ip)) return 60;
+  if (/^127\./.test(ip)) return -20;
+  if (/^100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\./.test(ip)) return 40;
+  return 20;
+}
+
+function bestIp() {
+  const ips = NetInterfaces().slice().sort(function (a, b) { return scoreIp(b) - scoreIp(a); });
+  return ips[0] || '127.0.0.1';
+}
+
+function hostOfList() {
+  const ips = NetInterfaces().slice().sort(function (a, b) { return scoreIp(b) - scoreIp(a); });
+  return ips;
+}
+
+// 302 跳转时优先沿用浏览器访问控制口所用的地址，避免多网卡时跳到不可达的 IP
+function pickHost(req) {
+  const raw = String((req && req.headers && req.headers.host) || '');
+  const name = raw.replace(/^\[/, '').split(']')[0].split(':')[0].trim();
+  if (name && name !== 'localhost' && !/^127\./.test(name)) return name;
+  return bestIp();
 }
 
 function NetInterfaces() {
@@ -327,8 +354,7 @@ function handle(req, res) {
 
   createTunnel(target, url.searchParams.get('ttl')).then(function (r) {
     const t = r.tunnel;
-    const ips = hostOf();
-    const host = ips[0] || '127.0.0.1';
+    const host = pickHost(req);
     const payload = {
       proxy_url: 'http://' + host + ':' + t.localPort,
       target: t.host + ':' + t.port,
@@ -471,7 +497,7 @@ function state() {
     error: ctrlError,
     boundPort: boundPort,
     config: { port: cfg.port, minPort: cfg.minPort, maxPort: cfg.maxPort, ttl: cfg.ttl, token: !!cfg.token },
-    hosts: hostOf(),
+    hosts: hostOfList(),
     active: active,
     records: sevenDays,
     recordKeepDays: RECORD_KEEP_DAYS
@@ -489,7 +515,7 @@ function selfCheck() {
       boundPort: live,
       running: !!ctrl,
       enabled: !!cfg.enabled,
-      hosts: hostOf(),
+      hosts: hostOfList(),
       dataDir: DIR
     };
     if (!ctrl || !live) {
@@ -515,6 +541,82 @@ function selfCheck() {
   });
 }
 
+// 端到端探测：从本机用「局域网 IP」连隧道端口，再发一个 HTTP 请求到目标，
+// 一次区分开「隧道端口在局域网不可达（防火墙/AP 隔离）」和「端口通但目标没响应（EasyTier 子网代理没生效）」
+function probe(targetRaw) {
+  return new Promise(function (resolve) {
+    readConfig();
+    const parsed = targetRaw ? parseTarget(targetRaw) : null;
+    if (targetRaw && !parsed) return resolve({ ok: false, stage: 'target', reason: '目标格式应为 IP[:端口]' });
+    let last = null;
+    tunnels.forEach(function (t) {
+      if (parsed && t.host === parsed.host && t.port === parsed.port) last = t;
+    });
+    if (!last && !parsed) {
+      if (records.length) {
+        const r = records[records.length - 1];
+        const q = parseTarget(String(r.target));
+        if (q) tunnels.forEach(function (t) { if (t.host === q.host && t.port === q.port) last = t; });
+        if (!last) parsed = q;
+      }
+    }
+    const t = last;
+    const targetName = t ? (t.host + ':' + t.port) : (parsed ? parsed.host + ':' + parsed.port : '');
+    if (!t && !parsed) return resolve({ ok: false, stage: 'no-target', reason: '还没有可用的转发目标：先在浏览器访问一次 http://本机端口/目标IP' });
+    const host = bestIp();
+    const startProbe = function (tt) {
+      const port = tt.localPort;
+      let connected = false;
+      const sock = net.createConnection({ host: host, port: port });
+      let buf = '';
+      const t0 = Date.now();
+      const fin = function (ok, stage, reason) {
+        try { sock.destroy(); } catch (e) {}
+        const base = {
+          ok: ok, stage: stage, reason: reason,
+          target: tt.host + ':' + tt.port,
+          via: host + ':' + port,
+          lan_ok: connected,
+          latency_ms: Date.now() - t0
+        };
+        if (buf) {
+          const line = buf.split('\r\n')[0];
+          base.http_status = line;
+        }
+        resolve(base);
+      };
+      sock.once('connect', function () {
+        connected = true;
+        sock.write('GET / HTTP/1.0\r\nHost: ' + tt.host + ':' + tt.port + '\r\nUser-Agent: meeko-probe\r\n\r\n');
+      });
+      sock.on('data', function (b) { buf += b.toString('latin1'); });
+      sock.once('error', function (e) {
+        if (!connected) return fin(false, 'lan', '局域网里连不上 ' + host + ':' + port + '（' + (e.code || e.message) + '），端口被防火墙拦住或不在同一网段');
+        fin(false, 'target', '隧道端口通了，但目标 ' + tt.host + ':' + tt.port + ' 连接被断开（' + (e.code || e.message) + '）');
+      });
+      sock.once('close', function () {
+        if (!buf && connected) fin(false, 'target', '隧道端口通了，但目标 ' + tt.host + ':' + tt.port + ' 没有任何响应（EasyTier 子网代理未生效或对端未开机）');
+      });
+      sock.setTimeout(5000, function () {
+        if (!connected) fin(false, 'lan', '局域网里连不上 ' + host + ':' + port + '（超时）');
+        else fin(false, 'target', '目标 ' + tt.host + ':' + tt.port + ' 5 秒内没有返回任何内容（对端网站未响应 / 子网代理没生效）');
+      });
+      sock.on('data', function () {
+        if (buf && buf.length > 8) {
+          const m = buf.match(/HTTP\/1\.[01] (\d{3}.*)/);
+          if (m && m[1].charAt(0) !== '5') fin(true, 'http', '');
+        }
+      });
+    };
+    if (t) return startProbe(t);
+    createTunnel(targetRaw || (parsed.host + ':' + parsed.port), '60').then(function (r) {
+      startProbe(r.tunnel);
+    }).catch(function (e) {
+      resolve({ ok: false, stage: 'tunnel', reason: '创建临时隧道失败：' + e.message });
+    });
+  });
+}
+
 function bootStart() {
   readConfig();
   loadRecords();
@@ -522,4 +624,4 @@ function bootStart() {
   return Promise.resolve(false);
 }
 
-module.exports = { state: state, setEnabled: setEnabled, setPort: setPort, selfCheck: selfCheck, bootStart: bootStart, stop: stop, pruneRecords: pruneRecords };
+module.exports = { state: state, setEnabled: setEnabled, setPort: setPort, selfCheck: selfCheck, probe: probe, bootStart: bootStart, stop: stop, pruneRecords: pruneRecords };

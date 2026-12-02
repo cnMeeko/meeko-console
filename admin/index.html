@@ -312,6 +312,7 @@
             <input id="etProxyPort" type="number" min="1024" max="65535" inputmode="numeric" placeholder="20000" autocomplete="off">
             <button type="button" class="btn" id="btnEtProxyPort">保存</button>
             <button type="button" class="btn" id="btnEtProxyCheck">自检</button>
+            <button type="button" class="btn" id="btnEtProxyProbe">测试转发</button>
           </div>
           <div id="etProxyList"><div class="empty">暂无连接记录</div></div>
           <p class="msg" id="etProxyMsg"></p>
@@ -1364,6 +1365,27 @@
       }
       if (d.hosts && d.hosts.length && d.local_ok) {
         $('etProxyMsg').textContent += '；局域网访问 http://' + d.hosts[0] + ':' + (d.boundPort || d.configPort) + '/目标IP';
+      }
+    }).catch(function (e) {
+      $('etProxyMsg').textContent = e.message;
+    }).then(function () { btn.disabled = false; });
+  }
+
+  function probeEtProxy() {
+    var btn = $('btnEtProxyProbe');
+    btn.disabled = true;
+    $('etProxyMsg').textContent = '正在实测一次转发…';
+    request('/easytier/proxy/probe').then(function (res) {
+      if (!res.ok) throw new Error((res.data && res.data.message) || '测试失败');
+      var d = res.data || {};
+      if (d.ok) {
+        $('etProxyMsg').textContent = '转发正常：HTTP ' + (d.http_status || '200') + '，' + d.via + ' → ' + d.target + '，' + d.latency_ms + ' ms';
+      } else if (d.stage === 'lan') {
+        $('etProxyMsg').textContent = '转发不通（局域网）：' + d.reason;
+      } else if (d.stage === 'target') {
+        $('etProxyMsg').textContent = '转发不通（目标端）：' + d.reason;
+      } else {
+        $('etProxyMsg').textContent = '转发不通：' + (d.reason || '未知原因');
       }
     }).catch(function (e) {
       $('etProxyMsg').textContent = e.message;
@@ -2716,6 +2738,7 @@
     $('etProxy').onchange = function () { toggleEtProxy(this.checked); };
     if ($('btnEtProxyPort')) $('btnEtProxyPort').onclick = saveEtProxyPort;
     if ($('btnEtProxyCheck')) $('btnEtProxyCheck').onclick = checkEtProxy;
+    if ($('btnEtProxyProbe')) $('btnEtProxyProbe').onclick = probeEtProxy;
   }
   $('btnEtRestart').onclick = function () { etAction('restart'); };
   $('btnEtStop').onclick = function () { etAction('stop'); };
