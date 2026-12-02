@@ -1251,7 +1251,13 @@
     if (st.error) {
       meta.innerHTML = '<span style="color:#b91c1c">' + esc(st.error) + '</span>';
     } else if (st.enabled) {
-      meta.textContent = '运行中 · 控制端口 ' + (st.config && st.config.port) + ' · 活跃 ' + ((st.active && st.active.length) || 0) + ' 条';
+      var wantPort = (st.config && st.config.port) || '';
+      var livePort = st.boundPort || wantPort;
+      if (st.running && String(livePort) !== String(wantPort)) {
+        meta.innerHTML = '<span style="color:#b45309">正在切换到端口 ' + esc(String(wantPort)) + '…</span>';
+      } else {
+        meta.textContent = '运行中 · 控制端口 ' + livePort + ' · 活跃 ' + ((st.active && st.active.length) || 0) + ' 条';
+      }
     } else {
       meta.textContent = '已关闭';
     }
@@ -1314,8 +1320,27 @@
       body: JSON.stringify({ port: p })
     }).then(function (res) {
       if (!res.ok) throw new Error((res.data && res.data.message) || '切换失败');
-      renderEtProxy(res.data);
-      $('etProxyMsg').textContent = '控制端口已改为 ' + p;
+      var st = res.data || {};
+      renderEtProxy(st);
+      if (!st.running) {
+        // 开关没开：只存配置，开启后按新端口监听
+        $('etProxyMsg').textContent = '已保存，开启自动转发后将监听 ' + p;
+      } else {
+        $('etProxyMsg').textContent = '正在切换到端口 ' + p + '…';
+        setTimeout(function () {
+          request('/easytier/proxy').then(function (r2) {
+            if (!r2.ok) throw new Error((r2.data && r2.data.message) || '读取失败');
+            renderEtProxy(r2.data);
+            var d2 = r2.data || {};
+            var live = d2.boundPort || (d2.config && d2.config.port);
+            if (d2.running && String(live) === String(p) && String((d2.config || {}).port) === String(p)) {
+              $('etProxyMsg').textContent = '控制端口已改为 ' + p + '，访问地址 http://本机IP:' + p + '/目标IP';
+            } else {
+              $('etProxyMsg').textContent = '端口未生效（当前监听 ' + live + '），请在应用中心重启一次面板后再试';
+            }
+          }).catch(function (e) { $('etProxyMsg').textContent = e.message; });
+        }, 1600);
+      }
     }).catch(function (e) {
       $('etProxyMsg').textContent = e.message;
       loadEtProxy();

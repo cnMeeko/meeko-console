@@ -29,7 +29,9 @@ const DEFAULTS = {
 
 let cfg = Object.assign({}, DEFAULTS);
 let ctrl = null;
+let boundPort = null;   // 控制口实际在监听的端口
 let ctrlError = '';
+let healing = false;
 let records = [];
 let pruneTimer = null;
 const tunnels = new Map();
@@ -375,9 +377,11 @@ function start() {
       console.log('[proxy] ' + ctrlError);
       reject(new Error(ctrlError));
     });
-    ctrl.listen(Number(cfg.port) || DEFAULTS.port, '0.0.0.0', function () {
+    const want = Number(cfg.port) || DEFAULTS.port;
+    ctrl.listen(want, '0.0.0.0', function () {
+      boundPort = want;
       ctrlError = '';
-      console.log('[proxy] 动态端口代理已启动，控制端口 ' + cfg.port + '，端口池 ' + cfg.minPort + '-' + cfg.maxPort + ', TTL ' + cfg.ttl + ' 秒');
+      console.log('[proxy] 动态端口代理已启动，控制端口 ' + want + '，端口池 ' + cfg.minPort + '-' + cfg.maxPort + ', TTL ' + cfg.ttl + ' 秒');
       resolve(true);
     });
   });
@@ -388,6 +392,7 @@ function stopControlOnly() {
   if (!ctrl) return;
   try { ctrl.close(); } catch (e) {}
   ctrl = null;
+  boundPort = null;
 }
 
 // 修改控制端口：校验 → 落盘 → 重启控制口，新端口起不来则回滚旧端口
@@ -422,6 +427,7 @@ function stop() {
     try { ctrl.close(); } catch (e) {}
     ctrl = null;
   }
+  boundPort = null;
   console.log('[proxy] 动态端口代理已停止');
 }
 
@@ -429,13 +435,33 @@ async function setEnabled(on) {
   readConfig();
   cfg.enabled = !!on;
   writeConfig();
-  if (cfg.enabled) await start();
-  else stop();
+  if (cfg.enabled) {
+    // 配置里的端口和实际监听的不一致时，先按配置重启控制口
+    if (ctrl && boundPort && boundPort !== (Number(cfg.port) || DEFAULTS.port)) {
+      stopControlOnly();
+      await start();
+    } else {
+      await start();
+    }
+  } else {
+    stop();
+  }
   return state();
 }
 
 function state() {
   readConfig();
+  const want = Number(cfg.port) || DEFAULTS.port;
+  // 自愈：开关是开着的、控制口也在跑，但监听端口和配置不一致（改端口没生效），自动重启一次
+  if (cfg.enabled && ctrl && boundPort && boundPort !== want && !healing) {
+    healing = true;
+    setTimeout(function () {
+      console.log('[proxy] 控制端口配置为 ' + want + '，实际监听 ' + boundPort + '，自动重启控制口');
+      stopControlOnly();
+      start().catch(function (e) { ctrlError = e.message; })
+        .then(function () { healing = false; });
+    }, 0);
+  }
   const active = [];
   tunnels.forEach(function (t) { active.push(tunnelView(t)); });
   const sevenDays = records.slice(-120).reverse();
@@ -443,6 +469,7 @@ function state() {
     enabled: !!cfg.enabled,
     running: !!ctrl,
     error: ctrlError,
+    boundPort: boundPort,
     config: { port: cfg.port, minPort: cfg.minPort, maxPort: cfg.maxPort, ttl: cfg.ttl, token: !!cfg.token },
     hosts: hostOf(),
     active: active,
