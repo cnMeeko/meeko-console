@@ -52,6 +52,10 @@ function readConfig() {
   } catch (e) {
     cfg = Object.assign({}, DEFAULTS);
   }
+  // 安装向导写的端口（ports.env → MEEKO_CTRL_PORT）优先级最高：
+  // 老数据目录里的 config.json 可能还留着旧端口（如 20000），必须以向导为准
+  const envPort = Number(process.env.MEEKO_CTRL_PORT);
+  if (Number.isInteger(envPort) && envPort >= 1024 && envPort <= 65535) cfg.port = envPort;
   return cfg;
 }
 
@@ -435,6 +439,7 @@ function start() {
     const want = Number(cfg.port) || DEFAULTS.port;
     ctrl.listen(want, '0.0.0.0', function () {
       boundPort = want;
+      writeConfig();
       ctrlError = '';
       console.log('[proxy] 动态端口代理已启动，控制端口 ' + want + '，端口池 ' + cfg.minPort + '-' + cfg.maxPort + '，空闲 ' + IDLE_SEC + ' 秒无数据自动释放');
       resolve(true);
