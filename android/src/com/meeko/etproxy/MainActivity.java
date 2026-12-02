@@ -2,6 +2,7 @@ package com.meeko.etproxy;
 
 import android.Manifest;
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
@@ -34,7 +35,7 @@ public class MainActivity extends Activity {
 
     private LinearLayout rootEasy, rootSet, rootMine;
     private ScrollView scEasy, scSet, scMine;
-    private LinearLayout groupBox, logBox, navBar, peerBox;
+    private LinearLayout groupBox, logBox, navBar, peerBox, fwdBox;
     private String lastPeerSig = "";
     private TextView tvStatus, tvAddr, tvOnline, tvLog, tvEmpty;
     private Button btnToggle, btnForward, btnCheck;
@@ -207,29 +208,134 @@ public class MainActivity extends Activity {
         portHint.setPadding(0, Ui.dp(this, 6), 0, 0);
         setCard.addView(portHint);
 
-        setCard.addView(Ui.divider(this));
-        setCard.addView(Ui.switchRow(this, "开机自动运行", "开机或应用更新后自动恢复上次的运行状态",
-                Profiles.autoStart(this), (b, checked) -> Profiles.setAutoStart(this, checked)));
-        setCard.addView(Ui.switchRow(this, "后台保活 / 断线重连", "内核掉线自动重启，被清理后定时拉回",
-                Profiles.keepAlive(this), (b, checked) -> {
-                    Profiles.setKeepAlive(this, checked);
-                    if (checked) {
-                        KeepAliveJob.schedule(this);
-                        KeepAliveReceiver.schedule(this, 60_000);
-                    } else {
-                        KeepAliveJob.cancel(this);
-                        KeepAliveReceiver.cancel(this);
-                    }
-                }));
-
-        LinearLayout battRow = Ui.row(this);
-        battRow.setPadding(0, Ui.dp(this, 10), 0, 0);
-        Button batt = Ui.ghost(this, batteryOptimized() ? "后台白名单已开启 ✓" : "关闭电池优化（更稳）");
-        batt.setEnabled(!batteryOptimized());
-        batt.setOnClickListener(v -> askBattery());
-        battRow.addView(batt, new LinearLayout.LayoutParams(-1, -2));
-        setCard.addView(battRow);
         rootSet.addView(setCard);
+
+        // 手动（固定）转发
+        rootSet.addView(Ui.sectionTitle(this, "手动转发（固定）"));
+        LinearLayout fwdCard = Ui.card(this);
+        TextView fwdHint = Ui.sub(this, "手动转发是一对一固定端口映射，规则一直有效、不占虚拟 IP、不会自动释放。"
+                + "例如 本地端口 8667 → 192.168.3.3:80，电脑访问 http://手机IP:8667/ 即可。");
+        fwdCard.addView(fwdHint);
+        fwdBox = Ui.column(this);
+        fwdCard.addView(fwdBox);
+        Button btnAddFwd = Ui.primary(this, "添加转发");
+        btnAddFwd.setTextSize(14);
+        LinearLayout.LayoutParams falp = new LinearLayout.LayoutParams(-1, -2);
+        falp.topMargin = Ui.dp(this, 10);
+        fwdCard.addView(btnAddFwd, falp);
+        btnAddFwd.setOnClickListener(v -> showAddForwardDialog());
+        rootSet.addView(fwdCard);
+        renderForwards();
+    }
+
+    /** 添加一条固定转发 */
+    private void showAddForwardDialog() {
+        LinearLayout box = Ui.column(this);
+        box.setPadding(Ui.dp(this, 20), Ui.dp(this, 8), Ui.dp(this, 20), 0);
+        EditText etTarget = Ui.input(this, "192.168.3.3:80");
+        etTarget.setInputType(InputType.TYPE_CLASS_TEXT);
+        box.addView(Ui.field(this, "目标地址（IP:端口，EasyTier 网络里的设备）", etTarget));
+        EditText etLocal = Ui.input(this, "留空自动（8667 起）");
+        etLocal.setInputType(InputType.TYPE_CLASS_NUMBER);
+        box.addView(Ui.field(this, "本地端口", etLocal));
+        new AlertDialog.Builder(this)
+                .setTitle("添加固定转发")
+                .setView(box)
+                .setNegativeButton("取消", null)
+                .setPositiveButton("添加", (d, w) -> {
+                    String target = etTarget.getText().toString().trim();
+                    String local = etLocal.getText().toString().trim();
+                    if (target.isEmpty()) {
+                        Ui.toast(this, "目标地址不能为空，格式 IP:端口");
+                        return;
+                    }
+                    int idx = target.lastIndexOf(':');
+                    int tport = 80;
+                    String host = target;
+                    if (idx > 0) {
+                        try {
+                            tport = Integer.parseInt(target.substring(idx + 1));
+                            host = target.substring(0, idx);
+                        } catch (NumberFormatException e) {
+                            Ui.toast(this, "端口格式不对");
+                            return;
+                        }
+                    }
+                    int lport;
+                    try {
+                        lport = local.isEmpty() ? nextFreeForwardPort() : Integer.parseInt(local);
+                    } catch (NumberFormatException e) {
+                        Ui.toast(this, "本地端口格式不对");
+                        return;
+                    }
+                    if (lport < 1024 || lport > 65535) {
+                        Ui.toast(this, "本地端口用 1024-65535");
+                        return;
+                    }
+                    List<String> rules = Profiles.manualForwards(MainActivity.this);
+                    for (String r : rules) {
+                        if (r.startsWith(lport + "|")) {
+                            Ui.toast(this, "本地端口 " + lport + " 已被另一条规则占用");
+                            return;
+                        }
+                    }
+                    if (lport == Profiles.ctrlPort(MainActivity.this)) {
+                        Ui.toast(this, "本地端口不能和控制端口相同");
+                        return;
+                    }
+                    rules.add(lport + "|" + host + "|" + tport);
+                    Profiles.setManualForwards(MainActivity.this, rules);
+                    renderForwards();
+                    ServiceStarter.reloadFixed(MainActivity.this);
+                    Ui.toast(this, "已添加：" + lport + " → " + host + ":" + tport);
+                })
+                .show();
+    }
+
+    private int nextFreeForwardPort() {
+        Set<Integer> used = new HashSet<>();
+        used.add(Profiles.ctrlPort(this));
+        for (String r : Profiles.manualForwards(this)) {
+            try {
+                used.add(Integer.parseInt(r.split("\\|")[0]));
+            } catch (Exception ignored) {
+            }
+        }
+        for (int p = 8667; p < 9000; p++) if (!used.contains(p)) return p;
+        return 8667;
+    }
+
+    private void renderForwards() {
+        if (fwdBox == null) return;
+        fwdBox.removeAllViews();
+        List<String> rules = Profiles.manualForwards(this);
+        if (rules.isEmpty()) {
+            fwdBox.addView(Ui.sub(this, "还没有手动转发。点下面「添加转发」加一条固定映射。"));
+            return;
+        }
+        boolean first = true;
+        for (final String r : rules) {
+            String[] p = r.split("\\|");
+            if (!first) fwdBox.addView(Ui.divider(this));
+            first = false;
+            LinearLayout row = Ui.row(this);
+            row.setPadding(0, Ui.dp(this, 6), 0, Ui.dp(this, 6));
+            String show = p.length == 3 ? ("本机 " + p[0] + " → " + p[1] + ":" + p[2]) : r;
+            row.addView(Ui.text(this, show, 13, Ui.color(this, R.color.text), false),
+                    new LinearLayout.LayoutParams(0, -2, 1f));
+            TextView del = Ui.text(this, "删除", 12, Ui.color(this, R.color.bad), false);
+            del.setPadding(Ui.dp(this, 10), Ui.dp(this, 2), 0, Ui.dp(this, 2));
+            del.setOnClickListener(v -> {
+                List<String> list = Profiles.manualForwards(MainActivity.this);
+                list.remove(r);
+                Profiles.setManualForwards(MainActivity.this, list);
+                renderForwards();
+                ServiceStarter.reloadFixed(MainActivity.this);
+                Ui.toast(MainActivity.this, "已删除该条手动转发");
+            });
+            row.addView(del);
+            fwdBox.addView(row);
+        }
     }
 
     private void buildMinePage() {
@@ -264,6 +370,30 @@ public class MainActivity extends Activity {
         upCard.addView(Ui.switchRow(this, "启动时自动检查", "每 6 小时最多查一次",
                 UpdateManager.autoCheck(this), (b, checked) -> UpdateManager.setAutoCheck(this, checked)));
         rootMine.addView(upCard);
+
+        rootMine.addView(Ui.sectionTitle(this, "后台运行"));
+        LinearLayout bgCard = Ui.card(this);
+        bgCard.addView(Ui.switchRow(this, "开机自动运行", "开机或应用更新后自动恢复上次的运行状态",
+                Profiles.autoStart(this), (b, checked) -> Profiles.setAutoStart(this, checked)));
+        bgCard.addView(Ui.switchRow(this, "后台保活 / 断线重连", "内核掉线自动重启，被清理后定时拉回",
+                Profiles.keepAlive(this), (b, checked) -> {
+                    Profiles.setKeepAlive(this, checked);
+                    if (checked) {
+                        KeepAliveJob.schedule(this);
+                        KeepAliveReceiver.schedule(this, 60_000);
+                    } else {
+                        KeepAliveJob.cancel(this);
+                        KeepAliveReceiver.cancel(this);
+                    }
+                }));
+        LinearLayout battRow = Ui.row(this);
+        battRow.setPadding(0, Ui.dp(this, 10), 0, 0);
+        Button batt = Ui.ghost(this, batteryOptimized() ? "后台白名单已开启 ✓" : "关闭电池优化（更稳）");
+        batt.setEnabled(!batteryOptimized());
+        batt.setOnClickListener(v -> askBattery());
+        battRow.addView(batt, new LinearLayout.LayoutParams(-1, -2));
+        bgCard.addView(battRow);
+        rootMine.addView(bgCard);
 
         // 运行日志（默认最近 6 行）
         rootMine.addView(Ui.sectionTitle(this, "运行日志"));

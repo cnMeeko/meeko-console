@@ -45,6 +45,15 @@ public class ServiceStarter {
         }
     }
 
+    /** 手动转发规则改动后，让运行中的转发立即生效 */
+    public static void reloadFixed(Context context) {
+        try {
+            Intent i = new Intent(context, ProxyService.class).setAction(ProxyService.ACTION_RELOAD_FIXED);
+            context.startService(i);
+        } catch (Exception ignored) {
+        }
+    }
+
     public static void stop(Context context) {
         try {
             Intent i = new Intent(context, ProxyService.class).setAction(ProxyService.ACTION_STOP);

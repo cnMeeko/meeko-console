@@ -36,6 +36,7 @@ public class ProxyService extends Service {
     public static final String ACTION_RESTART = "com.meeko.etproxy.RESTART";
     public static final String ACTION_START_FORWARD = "com.meeko.etproxy.START_FORWARD";
     public static final String ACTION_STOP_FORWARD = "com.meeko.etproxy.STOP_FORWARD";
+    public static final String ACTION_RELOAD_FIXED = "com.meeko.etproxy.RELOAD_FIXED";
 
     private static final int NOTIFY_ID = 2001;
     private static final String CHANNEL = "meeko_proxy";
@@ -204,6 +205,14 @@ public class ProxyService extends Service {
 
         if (ACTION_STOP_FORWARD.equals(action)) {
             stopForwardInternal();
+            return START_STICKY;
+        }
+
+        if (ACTION_RELOAD_FIXED.equals(action)) {
+            if (proxy != null) {
+                proxy.stopFixed();
+                startFixedForwards();
+            }
             return START_STICKY;
         }
 
@@ -546,6 +555,7 @@ public class ProxyService extends Service {
             forwardOn = true;
             Profiles.setLastForward(this, true);
             log("转发已启动: http://" + lanIp + ":" + ctrlPort + "/目标IP:端口");
+            startFixedForwards();
             int online = 0;
             for (NetState st : states()) if (st.alive) online++;
             if (online == 0) log("提示：当前 0 组在线，访问目标会报路由不通，等组网连上后自动可用");
@@ -559,9 +569,27 @@ public class ProxyService extends Service {
         }
     }
 
+    /** 启动用户在「转发设置」里手动加的固定端口转发（不会自动释放） */
+    private void startFixedForwards() {
+        if (proxy == null) return;
+        for (String rule : Profiles.manualForwards(this)) {
+            String[] p = rule.split("\\|");
+            if (p.length != 3) continue;
+            try {
+                int local = Integer.parseInt(p[0].trim());
+                String host = p[1].trim();
+                int target = Integer.parseInt(p[2].trim());
+                proxy.startFixed(host, target, local);
+            } catch (Exception e) {
+                log("手动转发 " + rule + " 启动失败: " + e.getMessage());
+            }
+        }
+    }
+
     private void stopForwardInternal() {
         if (proxy != null) {
             try {
+                proxy.stopFixed();
                 proxy.stop();
             } catch (Exception ignored) {
             }

@@ -41,6 +41,7 @@ public class HttpProxy {
     private final Log log;
     private volatile ServerSocket server;
     private volatile boolean running;
+    private final List<ServerSocket> fixedServers = new ArrayList<>();
 
     public HttpProxy(int port, int socksPort, Log log) {
         this(port, new int[]{socksPort}, log);
@@ -89,6 +90,92 @@ public class HttpProxy {
         return running;
     }
 
+    private static final int IDLE_MS = 300_000;
+
+    /** 手动（固定）端口转发：本机 localPort → EasyTier 网络里的 host:targetPort，不会自动释放。 */
+    public synchronized void startFixed(final String host, final int targetPort, final int localPort) throws IOException {
+        ServerSocket ss = new ServerSocket();
+        ss.setReuseAddress(true);
+        ss.bind(new InetSocketAddress("0.0.0.0", localPort), 50);
+        fixedServers.add(ss);
+        log.log("手动转发已监听 0.0.0.0:" + localPort + " → " + host + ":" + targetPort + "（固定）");
+        Thread t = new Thread(() -> {
+            while (running && !ss.isClosed()) {
+                try {
+                    final Socket c = ss.accept();
+                    Thread h = new Thread(() -> fixedHandle(c, host, targetPort, localPort));
+                    h.setDaemon(true);
+                    h.start();
+                } catch (IOException e) {
+                    if (!ss.isClosed()) log.log("手动转发 accept 失败: " + e.getMessage());
+                }
+            }
+        }, "fixed-fwd-" + localPort);
+        t.setDaemon(true);
+        t.start();
+    }
+
+    public synchronized void stopFixed() {
+        for (ServerSocket ss : fixedServers) {
+            try {
+                ss.close();
+            } catch (IOException ignored) {
+            }
+        }
+        if (!fixedServers.isEmpty()) log.log("手动转发已停止（" + fixedServers.size() + " 条）");
+        fixedServers.clear();
+    }
+
+    private void fixedHandle(Socket client, String host, int targetPort, int localPort) {
+        Socket upstream = null;
+        try {
+            client.setSoTimeout(0);
+            upstream = connect(host, targetPort);
+            log.log("手动转发 " + localPort + " → " + host + ":" + targetPort + " 已连接");
+            pumpBoth(client, upstream);
+        } catch (IOException e) {
+            log.log("手动转发 " + localPort + " → " + host + ":" + targetPort + " 失败: " + e.getMessage());
+        } finally {
+            closeQuietly(upstream);
+            closeQuietly(client);
+        }
+    }
+
+    /** CONNECT 隧道的空闲超时版本：5 分钟没有任何数据就释放。 */
+    private void tunnel(final Socket a, final Socket b, final String target) {
+        Thread down = new Thread(() -> {
+            try {
+                pipeIdle(b.getInputStream(), a.getOutputStream(), a, b, target);
+            } catch (IOException ignored) {
+            }
+        });
+        down.setDaemon(true);
+        down.start();
+        try {
+            pipeIdle(a.getInputStream(), b.getOutputStream(), a, b, target);
+        } catch (IOException ignored) {
+        }
+        try {
+            down.join(3000);
+        } catch (InterruptedException ignored) {
+        }
+    }
+
+    private void pipeIdle(InputStream in, OutputStream out, Socket a, Socket b, String target) throws IOException {
+        byte[] buf = new byte[16384];
+        int n;
+        try {
+            while ((n = in.read(buf)) > 0) {
+                out.write(buf, 0, n);
+                out.flush();
+            }
+        } catch (java.net.SocketTimeoutException e) {
+            log.log("自动转发 " + target + " 空闲超过 5 分钟，已释放");
+            closeQuietly(a);
+            closeQuietly(b);
+        }
+    }
+
     private void handle(Socket client) {
         Socket upstream = null;
         try {
@@ -130,7 +217,13 @@ public class HttpProxy {
                 upstream = connect(hp[0], Integer.parseInt(hp[1]));
                 cout.write("HTTP/1.1 200 Connection Established\r\n\r\n".getBytes(LATIN1));
                 cout.flush();
-                pumpBoth(client, upstream);
+                // 自动转发隧道：空闲 5 分钟自动释放，避免长期占用内核映射
+                try {
+                    client.setSoTimeout(IDLE_MS);
+                    upstream.setSoTimeout(IDLE_MS);
+                } catch (IOException ignored) {
+                }
+                tunnel(client, upstream, hp[0] + ":" + hp[1]);
                 return;
             }
 

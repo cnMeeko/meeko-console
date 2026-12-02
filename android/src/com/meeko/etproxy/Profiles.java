@@ -21,6 +21,30 @@ public class Profiles {
     private static final int BASE_SOCKS = 1080;
     private static final int BASE_RPC = 15888;
 
+    /** 手动转发规则："本地端口|目标主机|目标端口"，固定不释放 */
+    public static final String KEY_MANUAL = "manual_forwards";
+
+    public static List<String> manualForwards(Context c) {
+        String v = sp(c).getString(KEY_MANUAL, "");
+        List<String> out = new ArrayList<>();
+        if (v == null) return out;
+        for (String line : v.split("\n")) {
+            String t = line.trim();
+            if (!t.isEmpty()) out.add(t);
+        }
+        return out;
+    }
+
+    public static void setManualForwards(Context c, List<String> list) {
+        StringBuilder sb = new StringBuilder();
+        for (String t : list) {
+            if (t == null || t.trim().isEmpty()) continue;
+            if (sb.length() > 0) sb.append('\n');
+            sb.append(t.trim());
+        }
+        sp(c).edit().putString(KEY_MANUAL, sb.toString()).apply();
+    }
+
     public static SharedPreferences sp(Context c) {
         return c.getSharedPreferences(PREF, Context.MODE_PRIVATE);
     }
