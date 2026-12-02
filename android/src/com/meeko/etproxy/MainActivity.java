@@ -344,6 +344,14 @@ public class MainActivity extends Activity {
             Ui.toast(this, "先启动 EasyTier，再开转发");
             return;
         }
+        if (!ProxyService.isForwardOn()) {
+            boolean anyAlive = false;
+            for (ProxyService.NetState st : ProxyService.states()) if (st.alive) anyAlive = true;
+            if (!anyAlive) {
+                Ui.toast(this, "EasyTier 还没连上节点，等状态变绿再开转发");
+                return;
+            }
+        }
         if (ProxyService.isForwardOn()) {
             ServiceStarter.stopForward(this);
         } else {

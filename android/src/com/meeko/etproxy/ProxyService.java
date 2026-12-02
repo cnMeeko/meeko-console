@@ -479,6 +479,9 @@ public class ProxyService extends Service {
             forwardOn = true;
             Profiles.setLastForward(this, true);
             log("转发已启动: http://" + lanIp + ":" + ctrlPort + "/目标IP:端口");
+            int online = 0;
+            for (NetState st : states()) if (st.alive) online++;
+            if (online == 0) log("提示：当前 0 组在线，访问目标会报路由不通，等组网连上后自动可用");
             rebuildStatus();
         } catch (Exception e) {
             proxy = null;

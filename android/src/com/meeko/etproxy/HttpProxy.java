@@ -274,16 +274,33 @@ public class HttpProxy {
     public Socket connect(String host, int port) throws IOException {
         if (socksPorts.length == 0) return direct(host, port);
         IOException last = null;
-        for (int sp : socksPorts) {
-            if (sp <= 0) continue;
-            try {
-                return socksConnect(sp, host, port);
-            } catch (IOException e) {
-                last = e;
+        // 组网刚连上时内核的路由表还没收敛，code=6/3/4 多见，先等一秒再重试
+        for (int attempt = 0; attempt < 3; attempt++) {
+            for (int sp : socksPorts) {
+                if (sp <= 0) continue;
+                try {
+                    return socksConnect(sp, host, port);
+                } catch (IOException e) {
+                    last = e;
+                }
             }
+            if (attempt < 2 && last != null && isRouteNotReady(last.getMessage())) {
+                try {
+                    Thread.sleep(1000);
+                } catch (InterruptedException ignored) {
+                }
+                continue;
+            }
+            break;
         }
         if (last != null) throw last;
         return direct(host, port);
+    }
+
+    private static boolean isRouteNotReady(String msg) {
+        if (msg == null) return false;
+        return msg.contains("code=3") || msg.contains("code=4") || msg.contains("code=6")
+                || msg.contains("未监听");
     }
 
     private Socket socksConnect(int socksPort, String host, int port) throws IOException {
@@ -360,7 +377,7 @@ public class HttpProxy {
                 case 3: why = "网络不可达（EasyTier 还没连上对方网络）"; break;
                 case 4: why = "主机不可达（目标不在这个虚拟网络里）"; break;
                 case 5: why = "对端拒绝连接（目标端口没开）"; break;
-                case 6: why = "TTL 超时（路由不通）"; break;
+                case 6: why = "路由不通：组网可能还没连上对端节点，或对端没导出该网段"; break;
                 case 7: why = "内核不支持该命令"; break;
                 case 8: why = "地址类型不支持"; break;
                 default: why = "未知原因";
