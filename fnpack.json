@@ -196,6 +196,23 @@
               "size": 49948108
             }
           }
+        },
+        "0.3.30": {
+          "changelog": "顶栏在「备份与恢复」后面新增独立页签 「使用说明」，把端口清单从备份页底部挪出，并扩写成完整教程：首次登录、端口开放（必开/按需/无需标注 + 出站方向 + 放行方法）、SSL 证书、DDNS、EasyTier 组网、自动转发、NPS 客户端、备份与恢复、日志与记录，每节都是编号步骤。",
+          "updated_at": "2026-12-02T11:36:25+08:00",
+          "os_min_version": "0.9.0",
+          "packages": {
+            "x86": {
+              "download_url": "https://github.com/cnMeeko/meeko-console/releases/download/v0.3.30/meeko-console-client_0.3.30_x86.fpk",
+              "sha256": "b3ef92e02ad488382083df267d5d76b03594bf29826a7c39019972272fea7fd4",
+              "size": 53497613
+            },
+            "arm": {
+              "download_url": "https://github.com/cnMeeko/meeko-console/releases/download/v0.3.30/meeko-console-client_0.3.30_arm.fpk",
+              "sha256": "8b05a49d9c4adfc2c1aeb09e7525158d01ef1e89aeb57ceb64de0f92f1bdf468",
+              "size": 49951614
+            }
+          }
         }
       }
     }
