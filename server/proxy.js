@@ -335,6 +335,19 @@ function handle(req, res) {
       reused: r.reused
     };
     if (r.reused) payload.remaining_seconds = Math.max(0, Math.floor((t.expireAt - Date.now()) / 1000));
+    // 浏览器直接访问 /目标IP:端口 时，302 跳到隧道端口，省得手动复制 proxy_url；
+    // 脚本 / curl 拿到的是 JSON，想强制 JSON 加 ?json=1
+    const accept = String(req.headers.accept || '');
+    if (url.searchParams.get('json') !== '1' && /text\/html/i.test(accept)) {
+      console.log('[proxy] 浏览器访问 ' + t.host + ':' + t.port + ' → 跳转 ' + payload.proxy_url);
+      res.writeHead(302, {
+        Location: payload.proxy_url,
+        'Cache-Control': 'no-store',
+        'Content-Type': 'text/html; charset=utf-8'
+      });
+      return res.end('<!doctype html><meta http-equiv="refresh" content="0;url=' + payload.proxy_url
+        + '"><p>正在跳转：<a href="' + payload.proxy_url + '">' + payload.proxy_url + '</a></p>');
+    }
     return json(res, r.reused ? 200 : 201, { code: 0, data: payload });
   }).catch(function (e) {
     return json(res, 500, { code: 500, message: e.message });
