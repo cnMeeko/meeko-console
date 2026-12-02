@@ -163,5 +163,6 @@ jobs:
               --notes "Meeko 面板 v${VERSION}：飞牛 FPK（原生应用）+ OpenWrt/iStoreOS IPK + OpenWrt 25.x APK。" || true
           fi
           gh release view "$TAG" >/dev/null 2>&1 || sleep 10
-          gh release upload "$TAG" dist/*.ipk --clobber
-          gh release view "$TAG" --json assets --jq '.assets[] | select(.name | endswith(".ipk")) | .name'
+          ls -l dist
+          gh release upload "$TAG" dist/* --clobber
+          gh release view "$TAG" --json assets --jq '.assets[] | select(.name | endswith(".ipk") or endswith(".apk")) | .name'
