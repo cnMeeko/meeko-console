@@ -1,0 +1,13 @@
+Meeko 面板 · OpenWrt / iStoreOS 版
+=================================
+
+1. 管理页：http://路由器IP:9443   默认账号 admin / admin（登录后立即修改）
+2. 数据目录：/etc/meeko-console/data（console-data / caddy / domains.caddy）
+3. 配置：/etc/meeko-console/meeko.env
+4. 常用命令：
+   /etc/init.d/meeko-console start|stop|restart|status
+   docker logs -f meeko-console
+5. HTTPS 证书：路由器 443 常被 uhttpd 占用，默认用 8443；
+   需要 Let's Encrypt 签发时把外网 80/443 转发到设备的 443/8443，
+   或在面板「SSL 证书」页直接上传已有证书。
+6. EasyTier 组网需要 /dev/net/tun，内核未编译 tun 模块时该功能不可用。

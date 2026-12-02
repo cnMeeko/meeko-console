@@ -2,6 +2,14 @@
 
 版本号以仓库根目录的 [`VERSION`](./VERSION) 为准，镜像标签由 CI 自动按该版本生成。
 
+## 0.3.43 — 2026-12-02
+
+### 新增
+
+- 新增 **`.apk` 包**（OpenWrt 25.x / apk-tools 3，内核 6.6.144 这类系统）：`scripts/make-apk.sh` 打未签名 apk v2 包，CI 同时出 `meeko-console-<ver>-{x86,arm}.apk`。
+- 安装方式：`apk add --allow-untrusted ./meeko-console-0.3.43-x86.apk`。
+- 老系统（opkg / iStoreOS 24.10 及以前）继续用 `.ipk`。
+
 ## 0.3.42 — 2026-12-02
 
 ### 修复（重要）

@@ -1,0 +1,10 @@
+pkgname = meeko-console
+pkgver = 0.3.42-r0
+pkgdesc = Meeko panel: SSL cert + DDNS + EasyTier + NPS client console (Docker host network, port 9443)
+url = https://github.com/cnMeeko/meeko-console
+arch = x86_64
+size = 21452
+origin = meeko-console
+maintainer = cnMeeko <cmd086@126.com>
+builddate = 1796194456
+license = MIT

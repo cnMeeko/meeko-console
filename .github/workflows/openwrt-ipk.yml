@@ -88,9 +88,48 @@ jobs:
           path: dist/*.ipk
           retention-days: 7
 
+
+  apk:
+    name: 打包 apk (${{ matrix.label }})
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: x86
+            arch: x86_64
+            suffix: x86
+          - label: arm
+            arch: aarch64
+            suffix: arm
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 打包 apk
+        run: |
+          set -euo pipefail
+          ./scripts/make-apk.sh "${{ matrix.arch }}" "${{ matrix.suffix }}" dist-apk
+
+      - name: 校验 apk 结构
+        run: |
+          set -euo pipefail
+          VERSION=$(cat VERSION | tr -d '[:space:]')
+          APK="dist-apk/meeko-console-${VERSION}-${{ matrix.suffix }}.apk"
+          tar -tzf "$APK" > /tmp/apklist.txt
+          grep -q ".PKGINFO" /tmp/apklist.txt
+          grep -q "etc/init.d/meeko-console" /tmp/apklist.txt
+          grep -q "etc/meeko-console/meeko.env" /tmp/apklist.txt
+          tar -xzOf "$APK" .PKGINFO | grep -E "^(pkgname|pkgver|arch)"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: apk-${{ matrix.label }}
+          path: dist-apk/*.apk
+          retention-days: 7
+
   release:
     name: 发布到 Release
-    needs: ipk
+    needs: [ipk, apk]
     runs-on: ubuntu-24.04
     if: startsWith(github.ref, 'refs/tags/') || (github.event_name == 'workflow_dispatch' && inputs.publish != '')
     steps:
@@ -99,6 +138,12 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           pattern: ipk-*
+          merge-multiple: true
+          path: dist
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: apk-*
           merge-multiple: true
           path: dist
 
@@ -115,7 +160,7 @@ jobs:
           VERSION="${{ steps.ver.outputs.version }}"
           if ! gh release view "$TAG" >/dev/null 2>&1; then
             gh release create "$TAG" --title "Meeko 面板 v${VERSION}" \
-              --notes "Meeko 面板 v${VERSION}：飞牛 FPK（原生应用）+ OpenWrt/iStoreOS IPK。" || true
+              --notes "Meeko 面板 v${VERSION}：飞牛 FPK（原生应用）+ OpenWrt/iStoreOS IPK + OpenWrt 25.x APK。" || true
           fi
           gh release view "$TAG" >/dev/null 2>&1 || sleep 10
           gh release upload "$TAG" dist/*.ipk --clobber
