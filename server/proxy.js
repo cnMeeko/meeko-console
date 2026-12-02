@@ -1,7 +1,7 @@
 'use strict';
 
 // EasyTier 动态端口代理（自动转发）
-// 局域网里没装 EasyTier 的裸设备，访问 http://本机:6666/目标IP[:端口]（不写端口默认 80）
+// 局域网里没装 EasyTier 的裸设备，访问 http://本机:8666/目标IP[:端口]（不写端口默认 80）
 // 就能拿到一个临时端口（40000-50000 自动分配），由本机经 EasyTier 虚拟网卡转发到对端子网。
 // 默认 TTL 300 秒，到期自动关端口；连接记录保留 7 天，过期自动删除。
 
@@ -19,9 +19,13 @@ const MAX_TTL = 7200;   // 最长存活，防止一直有请求把端口永久�
 const MAX_TUNNELS = 20;
 const MAX_CONN_PER_TUNNEL = 50;
 
+// 浏览器（Chrome/Edge/Safari）会直接拦截这些端口，报 ERR_UNSAFE_PORT，控制口不能选这些
+const BROWSER_BLOCKED = [1,7,9,11,13,15,17,19,20,21,22,23,25,37,42,43,53,77,79,87,95,101,102,103,104,109,110,111,113,115,117,119,123,135,137,139,143,161,179,389,427,465,512,513,514,515,526,530,531,532,540,548,554,556,563,587,6000,6566,6665,6666,6667,6668,6669,6697,10080];
+function isBlockedPort(p) { return BROWSER_BLOCKED.indexOf(Number(p)) >= 0; }
+
 const DEFAULTS = {
   enabled: false,
-  port: Number(process.env.MEEKO_CTRL_PORT) || 6666,
+  port: Number(process.env.MEEKO_CTRL_PORT) || 8666,
   minPort: 40000,
   maxPort: 50000,
   ttl: 300,
@@ -57,7 +61,7 @@ function readConfig() {
   const envPort = Number(process.env.MEEKO_CTRL_PORT);
   const valid = Number.isInteger(envPort) && envPort >= 1024 && envPort <= 65535;
   if (valid) cfg.port = envPort;
-  else if (Number(cfg.port) === 20000) cfg.port = DEFAULTS.port;   // 历史默认 20000 → 6666
+  else if (Number(cfg.port) === 20000 || Number(cfg.port) === 6666) cfg.port = DEFAULTS.port;   // 20000 / 6666 都是历史默认，6666 被浏览器拦截
   return cfg;
 }
 
@@ -442,6 +446,7 @@ function start() {
     ctrl.listen(want, '0.0.0.0', function () {
       boundPort = want;
       writeConfig();
+      if (isBlockedPort(want)) console.log('[proxy] 警告：端口 ' + want + ' 在浏览器禁用名单里，浏览器访问会报 ERR_UNSAFE_PORT');
       ctrlError = '';
       console.log('[proxy] 动态端口代理已启动，控制端口 ' + want + '，端口池 ' + cfg.minPort + '-' + cfg.maxPort + '，空闲 ' + IDLE_SEC + ' 秒无数据自动释放');
       resolve(true);
@@ -532,6 +537,7 @@ function state() {
     running: !!ctrl,
     error: ctrlError,
     boundPort: boundPort,
+    portWarn: isBlockedPort(boundPort || cfg.port) ? ('端口 ' + (boundPort || cfg.port) + ' 被浏览器拦截（ERR_UNSAFE_PORT），请换 8666 这类端口') : '',
     config: { port: cfg.port, minPort: cfg.minPort, maxPort: cfg.maxPort, ttl: cfg.ttl, token: !!cfg.token },
     hosts: hostOfList(),
     active: active,
@@ -558,6 +564,7 @@ function selfCheck() {
       base.listening = false;
       base.local_ok = false;
       base.reason = '控制口没有在监听（开关是否开启？或启动失败）';
+      base.portWarn = isBlockedPort(want) ? ('端口 ' + want + ' 被浏览器拦截（ERR_UNSAFE_PORT）') : '';
       return resolve(base);
     }
     const sock = net.createConnection({ host: '127.0.0.1', port: live });

@@ -48,7 +48,7 @@ mkdir -p "$SHARE/console-data" "$SHARE/caddy" "$SHARE/caddy-config" "$SHARE/run"
 panel_port="9443"
 https_port="${wizard_https_port:-8443}"
 http_port="${wizard_http_port:-8980}"
-ctrl_port="${wizard_ctrl_port:-6666}"
+ctrl_port="${wizard_ctrl_port:-8666}"
 lan_ip="${wizard_lan_ip:-}"
 [ -f "$SHARE/ports.env" ] && . "$SHARE/ports.env"
 if [ -n "${wizard_ctrl_port:-}" ]; then
@@ -64,7 +64,7 @@ fi
 
 # 老数据目录里若还留着历史默认端口 20000，统一迁到 6666（与安装向导保持一致）
 if [ -f "$SHARE/console-data/proxy/config.json" ]; then
-    sed -i 's/"port": *20000/"port": 6666/' "$SHARE/console-data/proxy/config.json" 2>/dev/null || true
+    sed -i -E 's/"port": *(20000|6666|6000|6665|6667|6668|6669|10080)/"port": 8666/' "$SHARE/console-data/proxy/config.json" 2>/dev/null || true
 fi
 
 # 自动转发控制端口写进面板配置（首次安装生效，之后以安装向导为准）

@@ -588,7 +588,7 @@
           <div class="port-row"><span><code>8443</code></span><span>TCP</span><span>HTTPS 站点端口，域名反代与证书签发都走这里（想用 443 可在 Caddyfile 改 https_port）</span><span class="req must">必开</span></div>
           <div class="port-row"><span><code>8980</code></span><span>TCP</span><span>HTTP→HTTPS 跳转，仅勾选「访问 HTTP 时重定向」后监听（也可改成 80）</span><span class="req">按需</span></div>
           <div class="port-row"><span><code>11010</code><br><code>11011-11013</code></span><span>TCP+UDP</span><span>EasyTier 组网监听端口；内核会派生相邻端口（wg/ws、quic/wss、faketcp），所以整段一起放行</span><span class="req must">必开</span></div>
-          <div class="port-row"><span><code>6666</code></span><span>TCP</span><span>「自动转发」控制口，开启自动转发后才会监听，面板里可改</span><span class="req">按需</span></div>
+          <div class="port-row"><span><code>8666</code></span><span>TCP</span><span>「自动转发」控制口，开启自动转发后才会监听，安装向导里可设</span><span class="req">按需</span></div>
           <div class="port-row"><span><code>40000-50000</code></span><span>TCP</span><span>「自动转发」临时隧道端口池，开启自动转发后使用</span><span class="req">按需</span></div>
           <div class="port-row"><span><code>15888</code></span><span>TCP</span><span>EasyTier 状态 RPC，只监听 <code>127.0.0.1</code>，用来显示已连接节点</span><span class="req mute">无需</span></div>
           <div class="port-row"><span><code>9600</code></span><span>TCP</span><span>面板内部端口，只监听 <code>127.0.0.1</code>，由 Caddy 反代</span><span class="req mute">无需</span></div>
@@ -638,11 +638,11 @@
         <div class="ddns-sec">
           <div class="ddns-sec-title">6. 自动转发（动态端口代理）</div>
           <ol class="g-steps">
-            <li>在 EasyTier 卡片打开「自动转发」开关，本机开始监听控制端口（默认 6666，<b>在安装向导里设置</b>）。</li>
-            <li>局域网里没装 EasyTier 的设备，浏览器直接访问 <code>http://本机IP:6666/目标IP[:端口]</code>（不写端口默认 80），会自动跳转到形如 <code>http://本机IP:43224</code> 的临时地址并打开目标页面；用 curl / 脚本调用则返回 JSON。</li>
+            <li>在 EasyTier 卡片打开「自动转发」开关，本机开始监听控制端口（默认 8666，<b>在安装向导里设置</b>）。</li>
+            <li>局域网里没装 EasyTier 的设备，浏览器直接访问 <code>http://本机IP:8666/目标IP[:端口]</code>（不写端口默认 80），会自动跳转到形如 <code>http://本机IP:43224</code> 的临时地址并打开目标页面；用 curl / 脚本调用则返回 JSON。</li>
             <li>用这个临时地址即可访问对端子网服务，RDP 写 <code>/192.168.3.100:3389</code>、SSH 写 <code>/192.168.3.3:22</code>，Web 直接开浏览器。</li>
             <li>端口从 40000-50000 自动分配；<b>连续 5 分钟没有数据流量就自动释放</b>，期间有数据会自动续命（最长存活 2 小时）；同一目标重复访问会复用隧道。</li>
-            <li>控制端口只在<b>安装向导</b>里设置一次（默认 6666），面板里不再提供修改入口；要换端口请卸载重装或改数据目录里的 <code>ports.env</code> 后重启面板。</li>
+            <li>控制端口只在<b>安装向导</b>里设置一次（默认 8666，别选 6666、6000、10080 这类浏览器禁用端口，会报 ERR_UNSAFE_PORT）；面板里不再提供修改入口，要换端口请卸载重装或改数据目录里的 <code>ports.env</code> 后重启面板。</li>
             <li>每次创建 / 复用都会生成连接记录，只保留最近 7 天，面板展示最近 12 条。</li>
           </ol>
         </div>
@@ -1251,7 +1251,8 @@
       if (st.running && String(livePort) !== String(wantPort)) {
         meta.innerHTML = '<span style="color:#b45309">正在切换到端口 ' + esc(String(wantPort)) + '…</span>';
       } else {
-        meta.textContent = '运行中 · 控制端口 ' + livePort + ' · 活跃 ' + ((st.active && st.active.length) || 0) + ' 条';
+        meta.innerHTML = '运行中 · 控制端口 ' + esc(String(livePort)) + ' · 活跃 ' + ((st.active && st.active.length) || 0) + ' 条'
+          + (st.portWarn ? '<br><span style="color:#b91c1c">' + esc(st.portWarn) + '</span>' : '');
       }
     } else {
       meta.textContent = '已关闭';
