@@ -405,6 +405,14 @@ async function handle(req, res, route, url) {
     return send(res, 200, proxy.state());
   }
 
+  if (route === '/easytier/proxy/selfcheck' && req.method === 'GET') {
+    try {
+      return send(res, 200, await proxy.selfCheck());
+    } catch (e) {
+      return send(res, 500, { message: e.message });
+    }
+  }
+
   if (route === '/easytier/proxy' && req.method === 'PUT') {
     const body = await readBody(req);
     try {

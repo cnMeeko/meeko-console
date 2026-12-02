@@ -311,6 +311,7 @@
             <span>控制端口</span>
             <input id="etProxyPort" type="number" min="1024" max="65535" inputmode="numeric" placeholder="20000" autocomplete="off">
             <button type="button" class="btn" id="btnEtProxyPort">保存</button>
+            <button type="button" class="btn" id="btnEtProxyCheck">自检</button>
           </div>
           <div id="etProxyList"><div class="empty">暂无连接记录</div></div>
           <p class="msg" id="etProxyMsg"></p>
@@ -1344,6 +1345,28 @@
     }).catch(function (e) {
       $('etProxyMsg').textContent = e.message;
       loadEtProxy();
+    }).then(function () { btn.disabled = false; });
+  }
+
+  function checkEtProxy() {
+    var btn = $('btnEtProxyCheck');
+    btn.disabled = true;
+    $('etProxyMsg').textContent = '正在自检…';
+    request('/easytier/proxy/selfcheck').then(function (res) {
+      if (!res.ok) throw new Error((res.data && res.data.message) || '自检失败');
+      var d = res.data || {};
+      if (!d.running) {
+        $('etProxyMsg').textContent = '控制口未运行：开关没开或启动失败' + (d.reason ? '（' + d.reason + '）' : '');
+      } else if (d.local_ok && d.same) {
+        $('etProxyMsg').textContent = '自检通过：正在监听 ' + d.boundPort + '，本机可连通';
+      } else {
+        $('etProxyMsg').textContent = '自检异常：' + (d.reason || '端口未正常监听');
+      }
+      if (d.hosts && d.hosts.length && d.local_ok) {
+        $('etProxyMsg').textContent += '；局域网访问 http://' + d.hosts[0] + ':' + (d.boundPort || d.configPort) + '/目标IP';
+      }
+    }).catch(function (e) {
+      $('etProxyMsg').textContent = e.message;
     }).then(function () { btn.disabled = false; });
   }
 
@@ -2692,6 +2715,7 @@
   if ($('etProxy')) {
     $('etProxy').onchange = function () { toggleEtProxy(this.checked); };
     if ($('btnEtProxyPort')) $('btnEtProxyPort').onclick = saveEtProxyPort;
+    if ($('btnEtProxyCheck')) $('btnEtProxyCheck').onclick = checkEtProxy;
   }
   $('btnEtRestart').onclick = function () { etAction('restart'); };
   $('btnEtStop').onclick = function () { etAction('stop'); };

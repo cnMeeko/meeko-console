@@ -478,6 +478,43 @@ function state() {
   };
 }
 
+// 端口自检：确认「配置的端口」是否真的在监听、本机能不能连上
+function selfCheck() {
+  return new Promise(function (resolve) {
+    readConfig();
+    const want = Number(cfg.port) || DEFAULTS.port;
+    const live = boundPort;
+    const base = {
+      configPort: want,
+      boundPort: live,
+      running: !!ctrl,
+      enabled: !!cfg.enabled,
+      hosts: hostOf(),
+      dataDir: DIR
+    };
+    if (!ctrl || !live) {
+      base.listening = false;
+      base.local_ok = false;
+      base.reason = '控制口没有在监听（开关是否开启？或启动失败）';
+      return resolve(base);
+    }
+    const sock = net.createConnection({ host: '127.0.0.1', port: live });
+    const done = function (ok, err) {
+      try { sock.destroy(); } catch (e) {}
+      base.listening = true;
+      base.local_ok = ok;
+      base.same = (live === want);
+      if (!ok) base.reason = '本机连不上 127.0.0.1:' + live + (err ? '（' + err + '）' : '');
+      else if (!base.same) base.reason = '实际监听 ' + live + '，配置是 ' + want + '，正在按配置重启';
+      else base.reason = '';
+      resolve(base);
+    };
+    sock.once('connect', function () { done(true); });
+    sock.once('error', function (e) { done(false, e.code || e.message); });
+    sock.setTimeout(1200, function () { done(false, 'timeout'); });
+  });
+}
+
 function bootStart() {
   readConfig();
   loadRecords();
@@ -485,4 +522,4 @@ function bootStart() {
   return Promise.resolve(false);
 }
 
-module.exports = { state: state, setEnabled: setEnabled, setPort: setPort, bootStart: bootStart, stop: stop, pruneRecords: pruneRecords };
+module.exports = { state: state, setEnabled: setEnabled, setPort: setPort, selfCheck: selfCheck, bootStart: bootStart, stop: stop, pruneRecords: pruneRecords };
