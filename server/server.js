@@ -408,7 +408,8 @@ async function handle(req, res, route, url) {
   if (route === '/easytier/proxy' && req.method === 'PUT') {
     const body = await readBody(req);
     try {
-      const st = await proxy.setEnabled(!!body.enabled);
+      if (body.port !== undefined && body.port !== null && body.port !== '') await proxy.setPort(body.port);
+      const st = body.enabled === undefined ? proxy.state() : await proxy.setEnabled(!!body.enabled);
       return send(res, 200, st);
     } catch (e) {
       return send(res, 500, { message: e.message, proxy: proxy.state() });

@@ -91,6 +91,11 @@
   .sw i::after { content:""; position:absolute; top:2px; left:2px; width:18px; height:18px; border-radius:50%; background:#fff; transition:left .2s; box-shadow:0 1px 3px rgba(0,0,0,.2); }
   .sw input:checked + i { background:#2563eb; }
   .sw input:checked + i::after { left:20px; }
+  .px-port { display:flex; align-items:center; gap:8px; margin:0 0 8px; font-size:12px; color:#475569; }
+  .px-port span { flex:none; }
+  .px-port input { width:96px; padding:5px 8px; border:1px solid #d7dee8; border-radius:8px; font-size:12px; background:#fff; color:#0f172a; -webkit-appearance:none; margin:0; }
+  .px-port input:focus { outline:none; border-color:#3b82f6; }
+  .px-port .btn { padding:5px 12px; font-size:12px; border-radius:8px; }
   .px-rec { display:flex; align-items:baseline; gap:8px; padding:5px 0; border-bottom:1px dashed #e2e8f0; font-size:12.5px; color:#475569; }
   .px-rec:last-child { border-bottom:0; }
   .px-rec b { color:#0f172a; font-weight:600; }
@@ -282,7 +287,12 @@
               <input type="checkbox" id="etProxy"><i></i>
             </label>
           </div>
-          <p class="desc" style="margin:0 0 8px">开启后，局域网里没装 EasyTier 的设备访问 <b>http://本机:20000/目标IP:端口</b>，即可拿到一个临时端口穿透到对端子网；到期自动释放，连接记录保留 7 天。</p>
+          <p class="desc" style="margin:0 0 8px">开启后，局域网里没装 EasyTier 的设备访问 <b>http://本机:控制端口/目标IP:端口</b>，即可拿到一个临时端口穿透到对端子网；到期自动释放，连接记录保留 7 天。</p>
+          <div class="px-port">
+            <span>控制端口</span>
+            <input id="etProxyPort" type="number" min="1024" max="65535" inputmode="numeric" placeholder="20000" autocomplete="off">
+            <button type="button" class="btn" id="btnEtProxyPort">保存</button>
+          </div>
           <div id="etProxyList"><div class="empty">暂无连接记录</div></div>
           <p class="msg" id="etProxyMsg"></p>
         </div>
@@ -1101,6 +1111,8 @@
     } else {
       meta.textContent = '已关闭';
     }
+    var pin = $('etProxyPort');
+    if (pin && document.activeElement !== pin && st.config) pin.value = st.config.port || 20000;
     var recs = (st.records || []).slice(0, 12);
     if (!recs.length) {
       box.innerHTML = '<div class="empty">暂无连接记录（只保留最近 7 天）</div>';
@@ -1140,6 +1152,30 @@
       $('etProxyMsg').textContent = e.message;
       loadEtProxy();
     }).then(function () { $('etProxy').disabled = false; });
+  }
+
+  function saveEtProxyPort() {
+    var el = $('etProxyPort');
+    var btn = $('btnEtProxyPort');
+    var p = Number(el && el.value);
+    if (!Number.isInteger(p) || p < 1024 || p > 65535) {
+      $('etProxyMsg').textContent = '控制端口需为 1024-65535 之间的整数';
+      return;
+    }
+    btn.disabled = true;
+    $('etProxyMsg').textContent = '正在切换到端口 ' + p + '…';
+    request('/easytier/proxy', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ port: p })
+    }).then(function (res) {
+      if (!res.ok) throw new Error((res.data && res.data.message) || '切换失败');
+      renderEtProxy(res.data);
+      $('etProxyMsg').textContent = '控制端口已改为 ' + p;
+    }).catch(function (e) {
+      $('etProxyMsg').textContent = e.message;
+      loadEtProxy();
+    }).then(function () { btn.disabled = false; });
   }
 
   /* ---------- NPS 客户端（客户端版专用） ---------- */
@@ -2485,6 +2521,7 @@
   $('btnEtSave').onclick = etSave;
   if ($('etProxy')) {
     $('etProxy').onchange = function () { toggleEtProxy(this.checked); };
+    if ($('btnEtProxyPort')) $('btnEtProxyPort').onclick = saveEtProxyPort;
   }
   $('btnEtRestart').onclick = function () { etAction('restart'); };
   $('btnEtStop').onclick = function () { etAction('stop'); };

@@ -369,6 +369,39 @@ function start() {
   });
 }
 
+// 只关控制端口，不动已经建立的隧道（改端口时用）
+function stopControlOnly() {
+  if (!ctrl) return;
+  try { ctrl.close(); } catch (e) {}
+  ctrl = null;
+}
+
+// 修改控制端口：校验 → 落盘 → 重启控制口，新端口起不来则回滚旧端口
+async function setPort(port) {
+  const p = Number(port);
+  if (!Number.isInteger(p) || p < 1024 || p > 65535) {
+    throw new Error('控制端口需为 1024-65535 之间的整数');
+  }
+  readConfig();
+  const old = Number(cfg.port) || DEFAULTS.port;
+  if (p === old) return state();
+  const wasRunning = !!ctrl;
+  cfg.port = p;
+  writeConfig();
+  if (!wasRunning) return state();
+  stopControlOnly();
+  try {
+    await start();
+  } catch (e) {
+    cfg.port = old;
+    writeConfig();
+    try { await start(); } catch (e2) {}
+    throw new Error('控制端口 ' + p + ' 无法监听（可能已被占用），已恢复 ' + old);
+  }
+  console.log('[proxy] 控制端口已从 ' + old + ' 改为 ' + p);
+  return state();
+}
+
 function stop() {
   Array.from(tunnels.keys()).forEach(function (p) { closeTunnel(p, '服务停止'); });
   if (ctrl) {
@@ -411,4 +444,4 @@ function bootStart() {
   return Promise.resolve(false);
 }
 
-module.exports = { state: state, setEnabled: setEnabled, bootStart: bootStart, stop: stop, pruneRecords: pruneRecords };
+module.exports = { state: state, setEnabled: setEnabled, setPort: setPort, bootStart: bootStart, stop: stop, pruneRecords: pruneRecords };
