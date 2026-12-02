@@ -417,6 +417,23 @@
               "size": 49957333
             }
           }
+        },
+        "0.3.45": {
+          "changelog": "OpenWrt 的 .ipk 改为 tar.gz 外壳（debian-binary + control.tar.gz + data.tar.gz），与官方 opkg 包一致；之前用 ar 打出的 Debian 风格 ipk 在 opkg 里必报 pkg_init_from_file: Malformed package file\ncontrol 文件补上结尾换行，消除 opkg 的 Missing new line character at end of file 提示",
+          "updated_at": "2026-12-02T15:10:28+08:00",
+          "os_min_version": "0.9.0",
+          "packages": {
+            "x86": {
+              "download_url": "https://github.com/cnMeeko/meeko-console/releases/download/v0.3.45/meeko-console-client_0.3.45_FNOSx86.fpk",
+              "sha256": "8c1311be22f20c5ddd1389067fc8d38146e2b349d55ee4369071b5b3ec7cb581",
+              "size": 53502943
+            },
+            "arm": {
+              "download_url": "https://github.com/cnMeeko/meeko-console/releases/download/v0.3.45/meeko-console-client_0.3.45_FNOSarm.fpk",
+              "sha256": "bc82fc89d09e584c72d66c75c1725323885340cf33621b579c73e920cad15784",
+              "size": 49957363
+            }
+          }
         }
       }
     }

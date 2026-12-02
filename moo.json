@@ -6,7 +6,7 @@
     "distributor": "cnMeeko",
     "generated_by": "fnos-fpk workflow (gen-source-index.py)",
     "description": "Meeko 面板的飞牛原生安装包源（x86 / arm），由 GitHub Action 自动构建与更新。",
-    "updated_at": "2026-12-02T15:02:03+08:00"
+    "updated_at": "2026-12-02T15:10:28+08:00"
   },
   "apps": {
     "meeko-console-client": {
@@ -447,6 +447,25 @@
               "size_mb": 47.64
             }
           }
+        },
+        "0.3.45": {
+          "updated_at": "2026-12-02T15:10:28+08:00",
+          "changelog": "OpenWrt 的 .ipk 改为 tar.gz 外壳（debian-binary + control.tar.gz + data.tar.gz），与官方 opkg 包一致；之前用 ar 打出的 Debian 风格 ipk 在 opkg 里必报 pkg_init_from_file: Malformed package file\ncontrol 文件补上结尾换行，消除 opkg 的 Missing new line character at end of file 提示",
+          "os_min_version": "0.9.0",
+          "packages": {
+            "x86": {
+              "download_url": "https://github.com/cnMeeko/meeko-console/releases/download/v0.3.45/meeko-console-client_0.3.45_FNOSx86.fpk",
+              "sha256": "8c1311be22f20c5ddd1389067fc8d38146e2b349d55ee4369071b5b3ec7cb581",
+              "size": 53502943,
+              "size_mb": 51.02
+            },
+            "arm": {
+              "download_url": "https://github.com/cnMeeko/meeko-console/releases/download/v0.3.45/meeko-console-client_0.3.45_FNOSarm.fpk",
+              "sha256": "bc82fc89d09e584c72d66c75c1725323885340cf33621b579c73e920cad15784",
+              "size": 49957363,
+              "size_mb": 47.64
+            }
+          }
         }
       },
       "display_name": "Meeko 面板",
@@ -468,11 +487,11 @@
       "preview_urls": [],
       "download_count": 0,
       "first_release_at": "2026-12-01T22:29:48+08:00",
-      "updated_at": "2026-12-02T15:02:03+08:00",
-      "version": "0.3.44",
-      "download_url": "https://github.com/cnMeeko/meeko-console/releases/download/v0.3.44/meeko-console-client_0.3.44_FNOSx86.fpk",
-      "sha256": "05eabe8a96cccc2cfcafee85350efe4117b643c4438d0f6cd43bba0b20f41c1b",
-      "size": 53502938,
+      "updated_at": "2026-12-02T15:10:28+08:00",
+      "version": "0.3.45",
+      "download_url": "https://github.com/cnMeeko/meeko-console/releases/download/v0.3.45/meeko-console-client_0.3.45_FNOSx86.fpk",
+      "sha256": "8c1311be22f20c5ddd1389067fc8d38146e2b349d55ee4369071b5b3ec7cb581",
+      "size": 53502943,
       "size_mb": 51.02,
       "service_port": "9443"
     }
