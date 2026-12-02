@@ -46,6 +46,7 @@ public class MainActivity extends Activity {
     private final java.util.List<TextView> navItems = new java.util.ArrayList<>();
     private String lastGroupSignature = "";
     private boolean logExpanded = false;
+    private boolean checking = false;
     private int tab = 0;
 
     @Override
@@ -54,6 +55,7 @@ public class MainActivity extends Activity {
         setContentView(build());
         // 不再提供手填代理，固定走「自动多源」
         UpdateManager.setMirrorIndex(this, 0);
+        UpdateManager.setProxySetting(this, "");
         requestNotificationPermission();
         handler.post(refresh);
         autoResume();
@@ -291,8 +293,16 @@ public class MainActivity extends Activity {
         clp.topMargin = Ui.dp(this, 10);
         upCard.addView(btnCheck, clp);
         btnCheck.setOnClickListener(v -> {
-            if (pendingUpdate != null) doDownload(pendingUpdate);
-            else checkUpdate(false);
+            if (checking) {
+                Ui.toast(this, "正在检查更新，请稍候…");
+                return;
+            }
+            if (pendingUpdate != null) {
+                doDownload(pendingUpdate);
+            } else {
+                Ui.toast(this, "开始检查更新…");
+                checkUpdate(false);
+            }
         });
 
         upCard.addView(Ui.divider(this));
@@ -551,9 +561,15 @@ public class MainActivity extends Activity {
     }
 
     private void checkUpdate(boolean silent) {
-        btnCheck.setEnabled(false);
-        btnCheck.setText("检查中…");
+        if (checking) return;
+        checking = true;
+        if (!silent) {
+            btnCheck.setEnabled(false);
+            btnCheck.setText("检查中…");
+        }
+        tvUpdateMsg.setText("正在检查 " + UpdateManager.currentVersion(this) + " 之后的新版本…");
         UpdateManager.check(this, (info, err) -> {
+            checking = false;
             btnCheck.setEnabled(true);
             if (err != null) {
                 btnCheck.setText(pendingUpdate != null ? "下载并安装 " + pendingUpdate.version : "检查更新");

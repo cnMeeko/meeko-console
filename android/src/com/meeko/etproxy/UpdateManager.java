@@ -255,8 +255,8 @@ public class UpdateManager {
             HttpURLConnection conn = null;
             try {
                 conn = (HttpURLConnection) new URL(target).openConnection(p);
-                conn.setConnectTimeout(6000);
-                conn.setReadTimeout(20000);
+                conn.setConnectTimeout(5000);
+                conn.setReadTimeout(12000);
                 conn.setInstanceFollowRedirects(true);
                 conn.setRequestProperty("User-Agent", "MeekoOTA/1.0 Android");
                 conn.setRequestProperty("Accept", "application/vnd.github+json");

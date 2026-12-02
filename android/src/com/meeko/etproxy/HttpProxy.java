@@ -288,7 +288,11 @@ public class HttpProxy {
 
     private Socket socksConnect(int socksPort, String host, int port) throws IOException {
         Socket s = new Socket();
-        s.connect(new InetSocketAddress("127.0.0.1", socksPort), 5000);
+        try {
+            s.connect(new InetSocketAddress("127.0.0.1", socksPort), 5000);
+        } catch (IOException e) {
+            throw new IOException("本地 SOCKS5 " + socksPort + " 未监听（内核没起来或还在连）");
+        }
         s.setSoTimeout(15000);
         InputStream in = s.getInputStream();
         OutputStream out = s.getOutputStream();
@@ -297,25 +301,77 @@ public class HttpProxy {
         byte[] resp = new byte[2];
         readFully(in, resp);
         if (resp[0] != 5 || resp[1] != 0) throw new IOException("SOCKS5 协商失败");
-        byte[] req = new byte[7 + host.getBytes(LATIN1).length];
+
+        // 关键：IP 字面量必须用 ATYP=1/4 直接发地址。
+        // 之前一律按域名(ATYP=3)发，内核会拿系统 DNS 去"解析" 192.168.x.x，
+        // 安卓又没有 resolv.conf，于是被内核回 code=6 / 连接被拒。
+        byte[] addr;
+        int atyp;
+        if (isIpv4(host)) {
+            atyp = 1;
+            addr = ipv4Bytes(host);
+        } else if (host.contains(":") && !host.contains("/")) {
+            java.net.InetAddress a = java.net.InetAddress.getByName(host);
+            if (a instanceof java.net.Inet4Address) {
+                atyp = 1;
+                addr = a.getAddress();
+            } else {
+                atyp = 4;
+                addr = a.getAddress();
+            }
+        } else {
+            // 域名先在本机解析成 IPv4，避免内核再去读不存在的 resolv.conf
+            try {
+                java.net.InetAddress a = java.net.InetAddress.getByName(host);
+                if (a instanceof java.net.Inet4Address) {
+                    atyp = 1;
+                    addr = a.getAddress();
+                } else {
+                    atyp = 4;
+                    addr = a.getAddress();
+                }
+            } catch (Exception e) {
+                atyp = 3;
+                addr = host.getBytes(LATIN1);
+            }
+        }
+        int addrLen = atyp == 1 ? 4 : (atyp == 4 ? 16 : (1 + addr.length));
+        byte[] req = new byte[4 + addrLen + 2];
         req[0] = 5;
         req[1] = 1;
         req[2] = 0;
-        req[3] = 3;
-        byte[] hb = host.getBytes(LATIN1);
-        req[4] = (byte) hb.length;
-        System.arraycopy(hb, 0, req, 5, hb.length);
-        req[5 + hb.length] = (byte) ((port >> 8) & 0xff);
-        req[6 + hb.length] = (byte) (port & 0xff);
+        req[3] = (byte) atyp;
+        if (atyp == 3) {
+            req[4] = (byte) addr.length;
+            System.arraycopy(addr, 0, req, 5, addr.length);
+        } else {
+            System.arraycopy(addr, 0, req, 4, addr.length);
+        }
+        req[req.length - 2] = (byte) ((port >> 8) & 0xff);
+        req[req.length - 1] = (byte) (port & 0xff);
         out.write(req);
         out.flush();
         byte[] r4 = new byte[4];
         readFully(in, r4);
-        if (r4[1] != 0) throw new IOException("SOCKS5 连接被拒绝，code=" + r4[1]);
-        int atyp = r4[3];
-        if (atyp == 1) {
+        if (r4[1] != 0) {
+            String why;
+            switch (r4[1]) {
+                case 2: why = "规则不允许"; break;
+                case 3: why = "网络不可达（EasyTier 还没连上对方网络）"; break;
+                case 4: why = "主机不可达（目标不在这个虚拟网络里）"; break;
+                case 5: why = "对端拒绝连接（目标端口没开）"; break;
+                case 6: why = "TTL 超时（路由不通）"; break;
+                case 7: why = "内核不支持该命令"; break;
+                case 8: why = "地址类型不支持"; break;
+                default: why = "未知原因";
+            }
+            throw new IOException("SOCKS5 " + host + ":" + port + " 失败，code=" + r4[1]
+                    + "（" + why + "，端口 " + socksPort + "）");
+        }
+        int ratyp = r4[3];
+        if (ratyp == 1) {
             readFully(in, new byte[4 + 2]);
-        } else if (atyp == 3) {
+        } else if (ratyp == 3) {
             int len = in.read();
             if (len < 0) throw new IOException("SOCKS5 响应截断");
             readFully(in, new byte[len + 2]);
@@ -324,6 +380,26 @@ public class HttpProxy {
         }
         s.setSoTimeout(0);
         return s;
+    }
+
+    private static boolean isIpv4(String h) {
+        String[] p = h.split("\\.");
+        if (p.length != 4) return false;
+        for (String x : p) {
+            try {
+                int v = Integer.parseInt(x);
+                if (v < 0 || v > 255) return false;
+            } catch (Exception e) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static byte[] ipv4Bytes(String h) {
+        String[] p = h.split("\\.");
+        return new byte[]{(byte) Integer.parseInt(p[0]), (byte) Integer.parseInt(p[1]),
+                (byte) Integer.parseInt(p[2]), (byte) Integer.parseInt(p[3])};
     }
 
     private Socket direct(String host, int port) throws IOException {
