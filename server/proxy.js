@@ -1,7 +1,7 @@
 'use strict';
 
 // EasyTier 动态端口代理（自动转发）
-// 局域网里没装 EasyTier 的裸设备，访问 http://本机:20000/目标IP:端口
+// 局域网里没装 EasyTier 的裸设备，访问 http://本机:20000/目标IP[:端口]（不写端口默认 80）
 // 就能拿到一个临时端口（40000-50000 自动分配），由本机经 EasyTier 虚拟网卡转发到对端子网。
 // 默认 TTL 300 秒，到期自动关端口；连接记录保留 7 天，过期自动删除。
 
@@ -233,10 +233,11 @@ async function createTunnel(target, ttl) {
 }
 
 function parseTarget(raw) {
-  const s = String(raw || '').trim();
-  const m = s.match(/^([0-9a-zA-Z\.\-_]+):(\d{1,5})$/);
+  // 只填 IP / 域名时默认走 80，支持 /192.168.3.3 这种写法
+  const s = String(raw || '').trim().replace(/\/+$/, '');
+  const m = s.match(/^([0-9a-zA-Z\.\-_]+)(?::(\d{1,5}))?$/);
   if (!m) return null;
-  const port = Number(m[2]);
+  const port = m[2] ? Number(m[2]) : 80;
   if (!port || port < 1 || port > 65535) return null;
   return { host: m[1], port: port };
 }
@@ -299,7 +300,7 @@ function handle(req, res) {
 
   if (route === '/check') {
     const parsed = parseTarget(url.searchParams.get('target'));
-    if (!parsed) return json(res, 400, { code: 400, message: 'target 格式应为 IP:端口' });
+    if (!parsed) return json(res, 400, { code: 400, message: 'target 格式应为 IP[:端口]，不填端口默认 80' });
     const started = Date.now();
     const sock = net.createConnection({ host: parsed.host, port: parsed.port });
     const finish = function (ok) {
@@ -319,7 +320,7 @@ function handle(req, res) {
     target = route.replace(/^\//, '');
   }
   if (!target) {
-    return json(res, 400, { code: 400, message: '用法：GET /目标IP:端口?ttl=300' });
+    return json(res, 400, { code: 400, message: '用法：GET /目标IP[:端口]?ttl=300，端口默认 80' });
   }
 
   createTunnel(target, url.searchParams.get('ttl')).then(function (r) {
