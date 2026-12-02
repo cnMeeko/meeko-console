@@ -332,6 +332,23 @@
               "size": 49956392
             }
           }
+        },
+        "0.3.40": {
+          "changelog": "安装向导里设的控制端口现在优先级最高：老数据目录里 console-data/proxy/config.json 残留的旧端口（如 20000）不会再盖掉向导里的 6666，启动时自动按向导端口监听并回写配置。\n这解释了「6666 访问不了」：ss -lntp | grep 6666 空、进程实际还在监听 20000。",
+          "updated_at": "2026-12-02T14:10:04+08:00",
+          "os_min_version": "0.9.0",
+          "packages": {
+            "x86": {
+              "download_url": "https://github.com/cnMeeko/meeko-console/releases/download/v0.3.40/meeko-console-client_0.3.40_x86.fpk",
+              "sha256": "8509dd875b5532290e8bdc1ad7d8e821ee6786daf39b2fceed8d8b1f1944464d",
+              "size": 53502077
+            },
+            "arm": {
+              "download_url": "https://github.com/cnMeeko/meeko-console/releases/download/v0.3.40/meeko-console-client_0.3.40_arm.fpk",
+              "sha256": "e74ee2fa547ddafc9c01ef7078c1e43c2d5faf7a83fabf46e68de9e7031873c6",
+              "size": 49956608
+            }
+          }
         }
       }
     }
