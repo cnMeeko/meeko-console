@@ -12,7 +12,7 @@
 }
 
 # 控制台站点：Caddy 与管理进程都在本机，直接回环转发
-:9443 {
+:{$MEEKO_PANEL_PORT:9443} {
 	encode gzip
 	reverse_proxy 127.0.0.1:9600
 }

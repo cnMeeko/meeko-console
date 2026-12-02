@@ -44,13 +44,37 @@ mkdir -p "$SHARE/console-data" "$SHARE/caddy" "$SHARE/caddy-config" "$SHARE/run"
 [ -f "$SHARE/domains.caddy" ] || printf '# 由 SSL 证书管理控制台自动生成，请勿手工修改\n' > "$SHARE/domains.caddy"
 [ -f "$SHARE/Caddyfile" ] || cp "$ROOT/Caddyfile" "$SHARE/Caddyfile" 2>/dev/null || true
 
+# 安装向导里填的端口 / IP 落成 ports.env，runner.sh 每次启动都会读它
+panel_port="9443"
+https_port="${wizard_https_port:-8443}"
+http_port="${wizard_http_port:-8980}"
+ctrl_port="${wizard_ctrl_port:-6666}"
+lan_ip="${wizard_lan_ip:-}"
+[ -f "$SHARE/ports.env" ] && . "$SHARE/ports.env"
+if [ -n "${wizard_ctrl_port:-}" ]; then
+    {
+        echo "MEEKO_PANEL_PORT=$panel_port"
+        echo "MEEKO_HTTPS_PORT=$https_port"
+        echo "MEEKO_HTTP_PORT=$http_port"
+        echo "MEEKO_CTRL_PORT=$ctrl_port"
+        echo "MEEKO_LAN_IP=$lan_ip"
+    } > "$SHARE/ports.env"
+    echo "已写入端口配置：面板 $panel_port / HTTPS $https_port / HTTP $http_port / 自动转发 $ctrl_port" >> "${TRIM_TEMP_LOGFILE:-/dev/null}"
+fi
+
+# 自动转发控制端口写进面板配置（首次安装生效，之后以面板里的设置为准）
+if [ -n "${wizard_ctrl_port:-}" ] && [ ! -f "$SHARE/console-data/proxy/config.json" ]; then
+    mkdir -p "$SHARE/console-data/proxy"
+    printf '{\n  "enabled": true,\n  "port": %s,\n  "minPort": 40000,\n  "maxPort": 50000,\n  "ttl": 300,\n  "token": ""\n}\n' "$ctrl_port" > "$SHARE/console-data/proxy/config.json"
+fi
+
 # 数据目录只给 root，避免面板里的账号/密钥被其他应用读到
 chmod 700 "$SHARE/console-data" 2>/dev/null || true
 chmod 700 "$SHARE/caddy" 2>/dev/null || true
 
-# 面板端口预检：9443 被占用时给出提示，不影响安装
-if command -v ss >/dev/null 2>&1 && ss -lnt 2>/dev/null | grep -q ':9443 '; then
-    echo "提示：9443 端口已被占用，可在面板内检查。" > "${TRIM_TEMP_LOGFILE:-/dev/null}"
+# 端口预检：面板端口被占用时给出提示，不影响安装
+if command -v ss >/dev/null 2>&1 && ss -lnt 2>/dev/null | grep -q ":$panel_port "; then
+    echo "提示：$panel_port 端口已被占用，面板可能起不来，可换一个端口。" > "${TRIM_TEMP_LOGFILE:-/dev/null}"
 fi
 
 exit 0

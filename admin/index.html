@@ -309,7 +309,7 @@
           <p class="desc" style="margin:0 0 8px">开启后，局域网里没装 EasyTier 的设备访问 <b>http://本机:控制端口/目标IP:端口</b>，即可拿到一个临时端口穿透到对端子网；到期自动释放，连接记录保留 7 天。</p>
           <div class="px-port">
             <span>控制端口</span>
-            <input id="etProxyPort" type="number" min="1024" max="65535" inputmode="numeric" placeholder="20000" autocomplete="off">
+            <input id="etProxyPort" type="number" min="1024" max="65535" inputmode="numeric" placeholder="6666" autocomplete="off">
             <button type="button" class="btn" id="btnEtProxyPort">保存</button>
             <button type="button" class="btn" id="btnEtProxyCheck">自检</button>
             <button type="button" class="btn" id="btnEtProxyProbe">测试转发</button>
@@ -595,7 +595,7 @@
           <div class="port-row"><span><code>8443</code></span><span>TCP</span><span>HTTPS 站点端口，域名反代与证书签发都走这里（想用 443 可在 Caddyfile 改 https_port）</span><span class="req must">必开</span></div>
           <div class="port-row"><span><code>8980</code></span><span>TCP</span><span>HTTP→HTTPS 跳转，仅勾选「访问 HTTP 时重定向」后监听（也可改成 80）</span><span class="req">按需</span></div>
           <div class="port-row"><span><code>11010</code><br><code>11011-11013</code></span><span>TCP+UDP</span><span>EasyTier 组网监听端口；内核会派生相邻端口（wg/ws、quic/wss、faketcp），所以整段一起放行</span><span class="req must">必开</span></div>
-          <div class="port-row"><span><code>20000</code></span><span>TCP</span><span>「自动转发」控制口，开启自动转发后才会监听，面板里可改</span><span class="req">按需</span></div>
+          <div class="port-row"><span><code>6666</code></span><span>TCP</span><span>「自动转发」控制口，开启自动转发后才会监听，面板里可改</span><span class="req">按需</span></div>
           <div class="port-row"><span><code>40000-50000</code></span><span>TCP</span><span>「自动转发」临时隧道端口池，开启自动转发后使用</span><span class="req">按需</span></div>
           <div class="port-row"><span><code>15888</code></span><span>TCP</span><span>EasyTier 状态 RPC，只监听 <code>127.0.0.1</code>，用来显示已连接节点</span><span class="req mute">无需</span></div>
           <div class="port-row"><span><code>9600</code></span><span>TCP</span><span>面板内部端口，只监听 <code>127.0.0.1</code>，由 Caddy 反代</span><span class="req mute">无需</span></div>
@@ -645,8 +645,8 @@
         <div class="ddns-sec">
           <div class="ddns-sec-title">6. 自动转发（动态端口代理）</div>
           <ol class="g-steps">
-            <li>在 EasyTier 卡片打开「自动转发」开关，本机开始监听控制端口（默认 20000）。</li>
-            <li>局域网里没装 EasyTier 的设备，浏览器直接访问 <code>http://本机IP:20000/目标IP[:端口]</code>（不写端口默认 80），会自动跳转到形如 <code>http://本机IP:43224</code> 的临时地址并打开目标页面；用 curl / 脚本调用则返回 JSON。</li>
+            <li>在 EasyTier 卡片打开「自动转发」开关，本机开始监听控制端口（默认 6666，安装时也能设）。</li>
+            <li>局域网里没装 EasyTier 的设备，浏览器直接访问 <code>http://本机IP:6666/目标IP[:端口]</code>（不写端口默认 80），会自动跳转到形如 <code>http://本机IP:43224</code> 的临时地址并打开目标页面；用 curl / 脚本调用则返回 JSON。</li>
             <li>用这个临时地址即可访问对端子网服务，RDP 写 <code>/192.168.3.100:3389</code>、SSH 写 <code>/192.168.3.3:22</code>，Web 直接开浏览器。</li>
             <li>端口从 40000-50000 自动分配；默认 300 秒 TTL，可加 <code>?ttl=600</code>，最长 3600 秒，到期自动释放；同一目标重复访问会复用隧道。</li>
             <li>控制端口可在开关下方「控制端口」输入框直接改（1024-65535），保存立即生效，被占用会自动回滚。</li>
@@ -1264,7 +1264,7 @@
       meta.textContent = '已关闭';
     }
     var pin = $('etProxyPort');
-    if (pin && document.activeElement !== pin && st.config) pin.value = st.config.port || 20000;
+    if (pin && document.activeElement !== pin && st.config) pin.value = st.config.port || 6666;
     var recs = (st.records || []).slice(0, 12);
     if (!recs.length) {
       box.innerHTML = '<div class="empty">暂无连接记录（只保留最近 7 天）</div>';

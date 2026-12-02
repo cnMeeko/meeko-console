@@ -1,10 +1,58 @@
 [
   {
+    "stepTitle": "端口设置（安装前）",
+    "items": [
+      {
+        "type": "tips",
+        "helpText": "<b>面板管理端口固定为 9443</b>（飞牛桌面图标按这个端口打开面板，改了就点不开，所以这里不给改）。下面几项是「自动转发」和站点用的端口，<b>安装前先确认</b>，装好后也能在面板里改。默认值已填好，直接用默认就能装。"
+      },
+      {
+        "type": "text",
+        "field": "wizard_https_port",
+        "label": "HTTPS 站点端口（默认 8443，飞牛自身占用 443）",
+        "initValue": "8443"
+      },
+      {
+        "type": "text",
+        "field": "wizard_http_port",
+        "label": "HTTP→HTTPS 跳转端口（默认 8980）",
+        "initValue": "8980"
+      },
+      {
+        "type": "text",
+        "field": "wizard_ctrl_port",
+        "label": "自动转发控制端口（默认 6666）",
+        "initValue": "6666",
+        "required": true,
+        "message": "控制端口不能为空"
+      },
+      {
+        "type": "text",
+        "field": "wizard_lan_ip",
+        "label": "本机对外 IP（可留空，自动识别；多网卡时建议填局域网 IP）",
+        "initValue": ""
+      }
+    ]
+  },
+  {
+    "stepTitle": "需要开放的端口",
+    "items": [
+      {
+        "type": "tips",
+        "helpText": "<b>安装后请确认路由器 / 飞牛防火墙放行以下端口，否则外面访问不进来：</b><br><br><b>TCP 9443</b> — 面板管理页（浏览器打开 http://NAS_IP:9443）<br><b>TCP 8443</b> — HTTPS 站点（证书域名访问走这里）<br><b>TCP 8980</b> — HTTP 访问自动跳转 HTTPS<br><br><b>TCP 6666</b> — 自动转发控制口（访问 http://NAS_IP:6666/目标IP[:端口]）<br><b>TCP 40000-50000</b> — 自动转发临时隧道端口池（每次访问随机分配一个，必须整段放行）<br><br><b>UDP 11010-11013</b> — EasyTier 组网（11010 主监听，11011-11013 派生）<br><b>TCP 8024</b> — NPS 客户端桥接端口（面板可改）<br><b>TCP 18080</b> — NPS 客户端管理页（本机回环，仅排查用）<br><br>只在本机回环、<b>不需要对外开放</b>的：9600（面板后端）、15888（EasyTier RPC）、2019（Caddy 管理）。"
+      },
+      {
+        "type": "tips",
+        "helpText": "证书申请需要 <b>80 / 443</b> 验证：用域名申请 Let's Encrypt 时，请在路由器把外网 80、443 转发到 NAS 的 <b>8980、8443</b>（或直接在面板里上传已有证书，跳过验证）。"
+      }
+    ]
+  },
+  {
     "stepTitle": "安装说明",
     "items": [
       {
         "type": "tips",
-        "helpText": "这是飞牛<b>原生应用</b>，不需要 Docker，安装包已内置 node / caddy / easytier / npc。<br>安装后从飞牛桌面图标打开面板（也可直接访问 <b>http://NAS_IP:9443</b>）。<br>默认账号 <b>admin / admin</b>，登录后请立即修改。<br>HTTPS 站点默认监听 <b>8443</b>（飞牛自身占用 443）；证书需 80/443 验证，建议在路由器把外网 443 转发到 NAS 的 8443，或直接上传证书。<br>数据保存在「meeko-console-client」共享目录，卸载不删除。"
+        "helpText": "这是飞牛<b>原生应用</b>，不需要 Docker，安装包已内置 node / caddy / easytier / npc。<br>安装后从飞牛桌面图标打开面板，默认账号 <b>admin / admin</b>，登录后请立即修改。<br>数据保存在「meeko-console-client」共享目录，卸载不删除。"
       }
     ]
   }

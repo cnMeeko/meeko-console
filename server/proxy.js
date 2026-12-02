@@ -1,7 +1,7 @@
 'use strict';
 
 // EasyTier 动态端口代理（自动转发）
-// 局域网里没装 EasyTier 的裸设备，访问 http://本机:20000/目标IP[:端口]（不写端口默认 80）
+// 局域网里没装 EasyTier 的裸设备，访问 http://本机:6666/目标IP[:端口]（不写端口默认 80）
 // 就能拿到一个临时端口（40000-50000 自动分配），由本机经 EasyTier 虚拟网卡转发到对端子网。
 // 默认 TTL 300 秒，到期自动关端口；连接记录保留 7 天，过期自动删除。
 
@@ -20,7 +20,7 @@ const MAX_CONN_PER_TUNNEL = 50;
 
 const DEFAULTS = {
   enabled: false,
-  port: 20000,
+  port: Number(process.env.MEEKO_CTRL_PORT) || 6666,
   minPort: 40000,
   maxPort: 50000,
   ttl: 300,
@@ -274,12 +274,17 @@ function scoreIp(ip) {
 }
 
 function bestIp() {
-  const ips = NetInterfaces().slice().sort(function (a, b) { return scoreIp(b) - scoreIp(a); });
-  return ips[0] || '127.0.0.1';
+    const forced = String(process.env.MEEKO_LAN_IP || '').trim();
+    if (forced) return forced;
+    const ips = NetInterfaces().slice().sort(function (a, b) { return scoreIp(b) - scoreIp(a); });
+    return ips[0] || '127.0.0.1';
 }
 
 function hostOfList() {
+  const forced = String(process.env.MEEKO_LAN_IP || '').trim();
   const ips = NetInterfaces().slice().sort(function (a, b) { return scoreIp(b) - scoreIp(a); });
+  if (forced && ips.indexOf(forced) < 0) ips.unshift(forced);
+  else if (forced) { ips.splice(ips.indexOf(forced), 1); ips.unshift(forced); }
   return ips;
 }
 

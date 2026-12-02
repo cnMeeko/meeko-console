@@ -11,6 +11,9 @@ export MEEKO_ROOT="$APP_ROOT"
 export DATA_ROOT
 
 mkdir -p "$DATA_ROOT/console-data" "$DATA_ROOT/caddy" "$DATA_ROOT/caddy-config" "$DATA_ROOT/run" "$DATA_ROOT/logs"
+# 安装向导里填过的端口（ports.env），有就用，没有用默认值
+[ -f "$DATA_ROOT/ports.env" ] && . "$DATA_ROOT/ports.env"
+
 [ -f "$DATA_ROOT/domains.caddy" ] || printf '# 由 SSL 证书管理控制台自动生成，请勿手工修改\n' > "$DATA_ROOT/domains.caddy"
 
 # Caddyfile 放数据目录，升级时不会被覆盖；首次从应用目录复制一份
@@ -25,8 +28,10 @@ export CADDY_SNIPPET="$DATA_ROOT/domains.caddy"
 export CADDY_DATA="$DATA_ROOT/caddy"
 export MEEKO_DOMAINS="$DATA_ROOT/domains.caddy"
 export CADDY_BIN="$APP_ROOT/bin/caddy"
+export MEEKO_PANEL_PORT="${MEEKO_PANEL_PORT:-9443}"
 export MEEKO_HTTP_PORT="${MEEKO_HTTP_PORT:-8980}"
 export MEEKO_HTTPS_PORT="${MEEKO_HTTPS_PORT:-8443}"
+export MEEKO_CTRL_PORT="${MEEKO_CTRL_PORT:-6666}"
 
 export PORT="${PORT:-9600}"
 export HOST="${HOST:-127.0.0.1}"
