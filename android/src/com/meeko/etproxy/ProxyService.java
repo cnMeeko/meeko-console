@@ -589,8 +589,16 @@ public class ProxyService extends Service {
         }
         List<String> subs = p.subnetList();
         if (!subs.isEmpty()) {
+            List<String> fixed = new ArrayList<>();
+            for (String sub : subs) {
+                String n = normalizeCidr(sub);
+                if (!n.equals(sub)) {
+                    log("[" + p.title() + "] 子网代理 " + sub + " 主机位不是 0，已按网段改成 " + n);
+                }
+                fixed.add(n);
+            }
             cmd.add("--proxy-networks");
-            cmd.add(String.join(",", subs));
+            cmd.add(String.join(",", fixed));
         }
         if (p.listenPort > 0 && p.listenPort <= 65535) {
             cmd.add("--listeners");
@@ -770,6 +778,39 @@ public class ProxyService extends Service {
         }, "et-watchdog");
         watchdog.setDaemon(true);
         watchdog.start();
+    }
+
+    /**
+     * EasyTier 要求子网代理写成网络地址（主机位必须为 0），
+     * 192.168.0.1/24 会被内核直接拒绝，这里自动改写成 192.168.0.0/24。
+     */
+    static String normalizeCidr(String cidr) {
+        String in = cidr == null ? "" : cidr.trim();
+        int slash = in.indexOf('/');
+        String ip = slash >= 0 ? in.substring(0, slash) : in;
+        String prefixStr = slash >= 0 ? in.substring(slash + 1) : "";
+        String[] parts = ip.split("\\.");
+        if (parts.length != 4) return in;
+        int[] v = new int[4];
+        try {
+            for (int i = 0; i < 4; i++) v[i] = Integer.parseInt(parts[i]);
+        } catch (Exception e) {
+            return in;
+        }
+        int prefix;
+        try {
+            prefix = prefixStr.isEmpty() ? -1 : Integer.parseInt(prefixStr);
+        } catch (Exception e) {
+            return in;
+        }
+        if (prefix < 0 || prefix > 32) return in;
+        int mask;
+        if (prefix == 0) mask = 0;
+        else mask = 0xFFFFFFFF << (32 - prefix);
+        long addr = ((long) v[0] << 24) | ((long) v[1] << 16) | ((long) v[2] << 8) | v[3];
+        long masked = addr & mask & 0xFFFFFFFFL;
+        return ((masked >>> 24) & 0xFF) + "." + ((masked >>> 16) & 0xFF) + "."
+                + ((masked >>> 8) & 0xFF) + "." + (masked & 0xFF) + "/" + prefix;
     }
 
     private boolean hasTcpPeer(Profile p) {
