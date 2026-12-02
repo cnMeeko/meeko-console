@@ -307,13 +307,6 @@
             </label>
           </div>
           <p class="desc" style="margin:0 0 8px">开启后，局域网里没装 EasyTier 的设备访问 <b>http://本机:控制端口/目标IP:端口</b>，即可拿到一个临时端口穿透到对端子网；<b>5 分钟没有数据就自动释放</b>（有访问会续命），连接记录保留 7 天。</p>
-          <div class="px-port">
-            <span>控制端口</span>
-            <input id="etProxyPort" type="number" min="1024" max="65535" inputmode="numeric" placeholder="6666" autocomplete="off">
-            <button type="button" class="btn" id="btnEtProxyPort">保存</button>
-            <button type="button" class="btn" id="btnEtProxyCheck">自检</button>
-            <button type="button" class="btn" id="btnEtProxyProbe">测试转发</button>
-          </div>
           <div id="etProxyList"><div class="empty">暂无连接记录</div></div>
           <p class="msg" id="etProxyMsg"></p>
         </div>
@@ -606,7 +599,7 @@
           <li><code>11010</code> TCP+UDP 及以上：EasyTier 连接初始节点 / 中继</li>
           <li>EasyTier 初始节点若用自定义端口（如 <code>1.2.3.4:22022</code>），该端口也要能出站</li>
         </ul>
-        <p class="desc" style="margin:6px 0 0">放行方式：飞牛「系统设置 → 防火墙」加自定义规则，或 SSH 执行 <code>iptables -I INPUT -p tcp --dport 9443 -j ACCEPT</code>（其余端口同理）；OpenWrt / iStoreOS 在 LuCI「网络 → 防火墙 → 通信规则」放行对应 TCP/UDP 端口。改了控制端口或端口池范围，记得同步改规则。</p>
+        <p class="desc" style="margin:6px 0 0">放行方式：飞牛「系统设置 → 防火墙」加自定义规则，或 SSH 执行 <code>iptables -I INPUT -p tcp --dport 9443 -j ACCEPT</code>（其余端口同理）；OpenWrt / iStoreOS 在 LuCI「网络 → 防火墙 → 通信规则」放行对应 TCP/UDP 端口。端口在安装向导里设置，记得同步改防火墙规则。</p>
       </div>
 
         <div class="ddns-sec">
@@ -645,11 +638,11 @@
         <div class="ddns-sec">
           <div class="ddns-sec-title">6. 自动转发（动态端口代理）</div>
           <ol class="g-steps">
-            <li>在 EasyTier 卡片打开「自动转发」开关，本机开始监听控制端口（默认 6666，安装时也能设）。</li>
+            <li>在 EasyTier 卡片打开「自动转发」开关，本机开始监听控制端口（默认 6666，<b>在安装向导里设置</b>）。</li>
             <li>局域网里没装 EasyTier 的设备，浏览器直接访问 <code>http://本机IP:6666/目标IP[:端口]</code>（不写端口默认 80），会自动跳转到形如 <code>http://本机IP:43224</code> 的临时地址并打开目标页面；用 curl / 脚本调用则返回 JSON。</li>
             <li>用这个临时地址即可访问对端子网服务，RDP 写 <code>/192.168.3.100:3389</code>、SSH 写 <code>/192.168.3.3:22</code>，Web 直接开浏览器。</li>
             <li>端口从 40000-50000 自动分配；<b>连续 5 分钟没有数据流量就自动释放</b>，期间有数据会自动续命（最长存活 2 小时）；同一目标重复访问会复用隧道。</li>
-            <li>控制端口可在开关下方「控制端口」输入框直接改（1024-65535），保存立即生效，被占用会自动回滚。</li>
+            <li>控制端口只在<b>安装向导</b>里设置一次（默认 6666），面板里不再提供修改入口；要换端口请卸载重装或改数据目录里的 <code>ports.env</code> 后重启面板。</li>
             <li>每次创建 / 复用都会生成连接记录，只保留最近 7 天，面板展示最近 12 条。</li>
           </ol>
         </div>
@@ -1263,8 +1256,6 @@
     } else {
       meta.textContent = '已关闭';
     }
-    var pin = $('etProxyPort');
-    if (pin && document.activeElement !== pin && st.config) pin.value = st.config.port || 6666;
     var recs = (st.records || []).slice(0, 12);
     if (!recs.length) {
       box.innerHTML = '<div class="empty">暂无连接记录（只保留最近 7 天）</div>';
@@ -1304,92 +1295,6 @@
       $('etProxyMsg').textContent = e.message;
       loadEtProxy();
     }).then(function () { $('etProxy').disabled = false; });
-  }
-
-  function saveEtProxyPort() {
-    var el = $('etProxyPort');
-    var btn = $('btnEtProxyPort');
-    var p = Number(el && el.value);
-    if (!Number.isInteger(p) || p < 1024 || p > 65535) {
-      $('etProxyMsg').textContent = '控制端口需为 1024-65535 之间的整数';
-      return;
-    }
-    btn.disabled = true;
-    $('etProxyMsg').textContent = '正在切换到端口 ' + p + '…';
-    request('/easytier/proxy', {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ port: p })
-    }).then(function (res) {
-      if (!res.ok) throw new Error((res.data && res.data.message) || '切换失败');
-      var st = res.data || {};
-      renderEtProxy(st);
-      if (!st.running) {
-        // 开关没开：只存配置，开启后按新端口监听
-        $('etProxyMsg').textContent = '已保存，开启自动转发后将监听 ' + p;
-      } else {
-        $('etProxyMsg').textContent = '正在切换到端口 ' + p + '…';
-        setTimeout(function () {
-          request('/easytier/proxy').then(function (r2) {
-            if (!r2.ok) throw new Error((r2.data && r2.data.message) || '读取失败');
-            renderEtProxy(r2.data);
-            var d2 = r2.data || {};
-            var live = d2.boundPort || (d2.config && d2.config.port);
-            if (d2.running && String(live) === String(p) && String((d2.config || {}).port) === String(p)) {
-              $('etProxyMsg').textContent = '控制端口已改为 ' + p + '，访问地址 http://本机IP:' + p + '/目标IP';
-            } else {
-              $('etProxyMsg').textContent = '端口未生效（当前监听 ' + live + '），请在应用中心重启一次面板后再试';
-            }
-          }).catch(function (e) { $('etProxyMsg').textContent = e.message; });
-        }, 1600);
-      }
-    }).catch(function (e) {
-      $('etProxyMsg').textContent = e.message;
-      loadEtProxy();
-    }).then(function () { btn.disabled = false; });
-  }
-
-  function checkEtProxy() {
-    var btn = $('btnEtProxyCheck');
-    btn.disabled = true;
-    $('etProxyMsg').textContent = '正在自检…';
-    request('/easytier/proxy/selfcheck').then(function (res) {
-      if (!res.ok) throw new Error((res.data && res.data.message) || '自检失败');
-      var d = res.data || {};
-      if (!d.running) {
-        $('etProxyMsg').textContent = '控制口未运行：开关没开或启动失败' + (d.reason ? '（' + d.reason + '）' : '');
-      } else if (d.local_ok && d.same) {
-        $('etProxyMsg').textContent = '自检通过：正在监听 ' + d.boundPort + '，本机可连通';
-      } else {
-        $('etProxyMsg').textContent = '自检异常：' + (d.reason || '端口未正常监听');
-      }
-      if (d.hosts && d.hosts.length && d.local_ok) {
-        $('etProxyMsg').textContent += '；局域网访问 http://' + d.hosts[0] + ':' + (d.boundPort || d.configPort) + '/目标IP';
-      }
-    }).catch(function (e) {
-      $('etProxyMsg').textContent = e.message;
-    }).then(function () { btn.disabled = false; });
-  }
-
-  function probeEtProxy() {
-    var btn = $('btnEtProxyProbe');
-    btn.disabled = true;
-    $('etProxyMsg').textContent = '正在实测一次转发…';
-    request('/easytier/proxy/probe').then(function (res) {
-      if (!res.ok) throw new Error((res.data && res.data.message) || '测试失败');
-      var d = res.data || {};
-      if (d.ok) {
-        $('etProxyMsg').textContent = '转发正常：HTTP ' + (d.http_status || '200') + '，' + d.via + ' → ' + d.target + '，' + d.latency_ms + ' ms';
-      } else if (d.stage === 'lan') {
-        $('etProxyMsg').textContent = '转发不通（局域网）：' + d.reason;
-      } else if (d.stage === 'target') {
-        $('etProxyMsg').textContent = '转发不通（目标端）：' + d.reason;
-      } else {
-        $('etProxyMsg').textContent = '转发不通：' + (d.reason || '未知原因');
-      }
-    }).catch(function (e) {
-      $('etProxyMsg').textContent = e.message;
-    }).then(function () { btn.disabled = false; });
   }
 
   /* ---------- NPS 客户端（客户端版专用） ---------- */
@@ -2736,9 +2641,6 @@
   $('btnEtSave').onclick = etSave;
   if ($('etProxy')) {
     $('etProxy').onchange = function () { toggleEtProxy(this.checked); };
-    if ($('btnEtProxyPort')) $('btnEtProxyPort').onclick = saveEtProxyPort;
-    if ($('btnEtProxyCheck')) $('btnEtProxyCheck').onclick = checkEtProxy;
-    if ($('btnEtProxyProbe')) $('btnEtProxyProbe').onclick = probeEtProxy;
   }
   $('btnEtRestart').onclick = function () { etAction('restart'); };
   $('btnEtStop').onclick = function () { etAction('stop'); };
