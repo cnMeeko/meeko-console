@@ -2,9 +2,9 @@ package com.meeko.etproxy;
 
 import android.Manifest;
 import android.app.Activity;
-import android.content.Context;
 import android.content.ClipData;
 import android.content.ClipboardManager;
+import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
@@ -15,39 +15,45 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.PowerManager;
 import android.text.InputType;
+import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.EditText;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
-/** 主界面：网络组列表 + 运行控制 + 全局设置 + 日志。 */
+/** 主界面：底部三个页签（EasyTier / 转发设置 / 我的）。 */
 public class MainActivity extends Activity {
 
-    private ScrollView scroll;
-    private LinearLayout root;
-    private LinearLayout groupBox, logBox;
+    private LinearLayout rootEasy, rootSet, rootMine;
+    private ScrollView scEasy, scSet, scMine;
+    private LinearLayout groupBox, logBox, navBar;
     private TextView tvStatus, tvAddr, tvOnline, tvLog, tvEmpty;
-    private Button btnForward;
-    private android.widget.ScrollView logScroll;
-    private Button btnToggle;
-    private EditText etPort, etUpdateProxy;
+    private Button btnToggle, btnForward, btnCheck;
+    private EditText etPort;
     private TextView tvVer, tvUpdateMsg;
-    private Button btnCheck;
+    private android.widget.ScrollView logScroll;
     private UpdateManager.Info pendingUpdate;
-    private final java.util.List<TextView> mirrorChips = new java.util.ArrayList<>();
     private final Handler handler = new Handler();
+    private final Set<Long> expandedGroups = new HashSet<>();
+    private final java.util.List<TextView> navItems = new java.util.ArrayList<>();
     private String lastGroupSignature = "";
     private boolean logExpanded = false;
+    private int tab = 0;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(build());
+        // 不再提供手填代理，固定走「自动多源」
+        UpdateManager.setMirrorIndex(this, 0);
         requestNotificationPermission();
         handler.post(refresh);
         autoResume();
@@ -60,78 +66,176 @@ public class MainActivity extends Activity {
         if (!ProxyService.isRunning()) ServiceStarter.start(this);
     }
 
+    // ---------------- 界面搭建 ----------------
+
     private View build() {
-        scroll = new ScrollView(this);
-        scroll.setFillViewport(true);
-        scroll.setClipToPadding(false);
-        root = Ui.column(this);
-        root.setPadding(Ui.dp(this, 16), Ui.dp(this, 14) + statusBarHeight(), Ui.dp(this, 16), Ui.dp(this, 28));
-        scroll.addView(root);
+        LinearLayout wrap = Ui.column(this);
+        wrap.setBackgroundColor(0xFFF3F4F7);
 
-        // 顶部渐变头
-        LinearLayout head = Ui.column(this);
+        FrameLayout host = new FrameLayout(this);
+        scEasy = page(rootEasy = Ui.column(this));
+        scSet = page(rootSet = Ui.column(this));
+        scMine = page(rootMine = Ui.column(this));
+        host.addView(scEasy, new FrameLayout.LayoutParams(-1, -1));
+        host.addView(scSet, new FrameLayout.LayoutParams(-1, -1));
+        host.addView(scMine, new FrameLayout.LayoutParams(-1, -1));
+        wrap.addView(host, new LinearLayout.LayoutParams(-1, 0, 1f));
+
+        View line = new View(this);
+        line.setBackgroundColor(0xFFE5E7EB);
+        wrap.addView(line, new LinearLayout.LayoutParams(-1, Ui.dp(this, 1)));
+
+        navBar = Ui.row(this);
+        navBar.setBackgroundColor(Color.WHITE);
+        navBar.setGravity(Gravity.CENTER_VERTICAL);
+        navBar.setPadding(0, Ui.dp(this, 4), 0, Ui.dp(this, 4));
+        String[] names = {"EasyTier", "转发设置", "我的"};
+        for (int i = 0; i < names.length; i++) {
+            final int idx = i;
+            TextView t = Ui.text(this, names[i], 14, Ui.color(this, R.color.sub), false);
+            t.setGravity(Gravity.CENTER);
+            t.setPadding(0, Ui.dp(this, 12), 0, Ui.dp(this, 12));
+            t.setOnClickListener(v -> showTab(idx));
+            navItems.add(t);
+            navBar.addView(t, new LinearLayout.LayoutParams(0, -2, 1f));
+        }
+        wrap.addView(navBar, new LinearLayout.LayoutParams(-1, -2));
+
+        buildEasyPage();
+        buildSetPage();
+        buildMinePage();
+        showTab(0);
+        return wrap;
+    }
+
+    private ScrollView page(LinearLayout content) {
+        ScrollView sv = new ScrollView(this);
+        sv.setFillViewport(true);
+        sv.setClipToPadding(false);
+        content.setPadding(Ui.dp(this, 14), Ui.dp(this, 12), Ui.dp(this, 14), Ui.dp(this, 24));
+        sv.addView(content);
+        return sv;
+    }
+
+    private void showTab(int idx) {
+        tab = idx;
+        scEasy.setVisibility(idx == 0 ? View.VISIBLE : View.GONE);
+        scSet.setVisibility(idx == 1 ? View.VISIBLE : View.GONE);
+        scMine.setVisibility(idx == 2 ? View.VISIBLE : View.GONE);
+        for (int i = 0; i < navItems.size(); i++) {
+            TextView t = navItems.get(i);
+            boolean on = i == idx;
+            t.setTextColor(Ui.color(this, on ? R.color.primary : R.color.sub));
+            t.setTypeface(on ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+        }
+    }
+
+    private void buildEasyPage() {
+        // 顶部面板：尽量紧凑，启动按钮放右侧
+        LinearLayout head = Ui.row(this);
         head.setBackground(Ui.bg(this, R.drawable.header));
-        head.setPadding(Ui.dp(this, 18), Ui.dp(this, 18), Ui.dp(this, 18), Ui.dp(this, 18));
-        head.addView(Ui.text(this, "EasyTier面板", 22, Color.WHITE, true));
-        TextView sub = Ui.text(this, "EasyTier 组网 · 动态端口转发", 12, 0xCCFFFFFF, false);
-        sub.setPadding(0, Ui.dp(this, 4), 0, 0);
-        head.addView(sub);
+        head.setPadding(Ui.dp(this, 14), Ui.dp(this, 12), Ui.dp(this, 12), Ui.dp(this, 12));
 
-        LinearLayout chips = Ui.row(this);
-        chips.setPadding(0, Ui.dp(this, 14), 0, 0);
-        tvOnline = Ui.chip(this, "0 组配置", Color.WHITE);
-        tvOnline.setBackground(Ui.bg(this, R.drawable.chip_glass));
-        tvAddr = Ui.chip(this, "192.168.2.100:8666", Color.WHITE);
-        tvAddr.setBackground(Ui.bg(this, R.drawable.chip_glass));
-        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        clp.rightMargin = Ui.dp(this, 8);
-        chips.addView(tvOnline, clp);
-        chips.addView(tvAddr);
-        head.addView(chips);
+        LinearLayout left = Ui.column(this);
+        left.addView(Ui.text(this, "EasyTier", 17, Color.WHITE, true));
+        tvStatus = Ui.text(this, "已停止", 11, 0xEEFFFFFF, false);
+        tvStatus.setPadding(0, Ui.dp(this, 3), 0, 0);
+        left.addView(tvStatus);
+        tvAddr = Ui.text(this, "192.168.0.199:8666", 11, 0x99FFFFFF, false);
+        tvAddr.setPadding(0, Ui.dp(this, 2), 0, 0);
+        left.addView(tvAddr);
+        tvOnline = Ui.text(this, "0 组配置", 11, 0x99FFFFFF, false);
+        tvOnline.setPadding(0, Ui.dp(this, 1), 0, 0);
+        left.addView(tvOnline);
+        head.addView(left, new LinearLayout.LayoutParams(0, -2, 1f));
 
-        tvStatus = Ui.text(this, "已停止", 13, 0xFFFFFFFF, false);
-        tvStatus.setPadding(0, Ui.dp(this, 12), 0, 0);
-        head.addView(tvStatus);
-        root.addView(head);
-
-        LinearLayout btnRow = Ui.row(this);
-        btnToggle = Ui.primary(this, "启动 EasyTier");
+        LinearLayout right = Ui.column(this);
+        btnToggle = Ui.primary(this, "启动");
+        btnToggle.setTextSize(13);
+        right.addView(btnToggle, new LinearLayout.LayoutParams(Ui.dp(this, 104), -2));
         btnForward = Ui.ghost(this, "启动转发");
-        btnForward.setTextSize(13);
-        LinearLayout.LayoutParams b1 = new LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        b1.rightMargin = Ui.dp(this, 10);
-        btnRow.addView(btnToggle, b1);
-        btnRow.addView(btnForward, new LinearLayout.LayoutParams(
-                Ui.dp(this, 96), ViewGroup.LayoutParams.WRAP_CONTENT));
-        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        blp.topMargin = Ui.dp(this, 14);
-        root.addView(btnRow, blp);
+        btnForward.setTextSize(11);
+        LinearLayout.LayoutParams fpl = new LinearLayout.LayoutParams(Ui.dp(this, 104), -2);
+        fpl.topMargin = Ui.dp(this, 6);
+        right.addView(btnForward, fpl);
+        head.addView(right);
         btnToggle.setOnClickListener(v -> toggleKernel());
         btnForward.setOnClickListener(v -> toggleForward());
+        rootEasy.addView(head);
 
         // 网络组
-        root.addView(Ui.sectionTitle(this, "网络组"));
+        rootEasy.addView(Ui.sectionTitle(this, "网络组"));
         LinearLayout groupCard = Ui.card(this);
         groupBox = Ui.column(this);
-        tvEmpty = Ui.sub(this, "还没有网络组，先添加一组：名称 + 网络名称 + 网络密钥 + 初始节点。");
-        tvEmpty.setPadding(0, Ui.dp(this, 4), 0, Ui.dp(this, 4));
+        tvEmpty = Ui.sub(this, "还没有网络组，点下面按钮添加：名称 + 网络名称 + 网络密钥 + 初始节点。");
         groupBox.addView(tvEmpty);
         groupCard.addView(groupBox);
-
         Button btnAdd = Ui.ghost(this, "＋ 添加网络组");
         btnAdd.setTextColor(Ui.color(this, R.color.primary));
-        LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(-1, -2);
         alp.topMargin = Ui.dp(this, 10);
         btnAdd.setOnClickListener(v -> startActivity(new Intent(this, ProfileActivity.class)));
         groupCard.addView(btnAdd, alp);
-        root.addView(groupCard);
+        rootEasy.addView(groupCard);
 
-        // 转发设置
-        root.addView(Ui.sectionTitle(this, "转发设置"));
+        // 运行日志（默认最近 6 行）
+        rootEasy.addView(Ui.sectionTitle(this, "运行日志"));
+        LinearLayout logCard = Ui.card(this);
+        LinearLayout logHead = Ui.row(this);
+        logHead.addView(Ui.title(this, "内核与转发日志"),
+                new LinearLayout.LayoutParams(0, -2, 1f));
+        TextView toggle = Ui.text(this, "最近 6 行", 11, Ui.color(this, R.color.primary), false);
+        toggle.setPadding(Ui.dp(this, 6), Ui.dp(this, 4), Ui.dp(this, 6), Ui.dp(this, 4));
+        toggle.setOnClickListener(v -> {
+            logExpanded = !logExpanded;
+            toggle.setText(logExpanded ? "收起" : "最近 6 行");
+            ViewGroup.LayoutParams lp = logScroll.getLayoutParams();
+            lp.height = Ui.dp(this, logExpanded ? 280 : 84);
+            logScroll.setLayoutParams(lp);
+            refreshStatus();
+        });
+        logHead.addView(toggle);
+        TextView clear = Ui.text(this, "清空", 11, Ui.color(this, R.color.sub), false);
+        clear.setPadding(Ui.dp(this, 6), Ui.dp(this, 4), 0, Ui.dp(this, 4));
+        clear.setOnClickListener(v -> ProxyService.clearLogs());
+        logHead.addView(clear);
+        logCard.addView(logHead);
+
+        logBox = Ui.column(this);
+        logBox.setPadding(0, Ui.dp(this, 8), 0, 0);
+        tvLog = Ui.text(this, "", 11, Ui.color(this, R.color.logtext), false);
+        tvLog.setTypeface(Typeface.MONOSPACE);
+        tvLog.setPadding(Ui.dp(this, 10), Ui.dp(this, 8), Ui.dp(this, 10), Ui.dp(this, 8));
+        tvLog.setTextIsSelectable(true);
+        logScroll = new ScrollView(this);
+        logScroll.setBackground(Ui.bg(this, R.drawable.logbg));
+        logScroll.setVerticalScrollBarEnabled(false);
+        logScroll.addView(tvLog);
+        logBox.addView(logScroll, new LinearLayout.LayoutParams(-1, Ui.dp(this, 84)));
+        logCard.addView(logBox);
+
+        LinearLayout copyRow = Ui.row(this);
+        copyRow.setPadding(0, Ui.dp(this, 8), 0, 0);
+        Button copyLog = Ui.ghost(this, "复制日志");
+        Button copyDiag = Ui.ghost(this, "复制诊断");
+        LinearLayout.LayoutParams cr1 = new LinearLayout.LayoutParams(0, -2, 1f);
+        cr1.rightMargin = Ui.dp(this, 8);
+        copyRow.addView(copyLog, cr1);
+        copyRow.addView(copyDiag, new LinearLayout.LayoutParams(0, -2, 1f));
+        copyLog.setOnClickListener(v -> {
+            copyToClipboard("meeko-log", logText());
+            Ui.toast(this, "日志已复制");
+        });
+        copyDiag.setOnClickListener(v -> {
+            copyToClipboard("meeko-diag", ProxyService.diagnostics(this));
+            Ui.toast(this, "诊断信息已复制");
+        });
+        logCard.addView(copyRow);
+        rootEasy.addView(logCard);
+    }
+
+    private void buildSetPage() {
+        rootSet.addView(Ui.sectionTitle(this, "转发设置"));
         LinearLayout setCard = Ui.card(this);
 
         etPort = Ui.input(this, "8666");
@@ -141,12 +245,13 @@ public class MainActivity extends Activity {
             if (!has) savePort();
         });
         setCard.addView(Ui.field(this, "控制端口（局域网电脑访问用这个端口）", etPort));
-        TextView portHint = Ui.sub(this, "浏览器禁止 6665-6669 等端口，建议 8666 / 8660 / 8080");
+        TextView portHint = Ui.sub(this, "浏览器禁止 6665-6669 等端口，建议 8666 / 8660 / 8080。"
+                + "访问方式：http://手机IP:控制端口/目标IP:端口");
         portHint.setPadding(0, Ui.dp(this, 6), 0, 0);
         setCard.addView(portHint);
 
         setCard.addView(Ui.divider(this));
-        setCard.addView(Ui.switchRow(this, "开机自动运行", "开机或应用更新后自动恢复转发",
+        setCard.addView(Ui.switchRow(this, "开机自动运行", "开机或应用更新后自动恢复上次的运行状态",
                 Profiles.autoStart(this), (b, checked) -> Profiles.setAutoStart(this, checked)));
         setCard.addView(Ui.switchRow(this, "后台保活 / 断线重连", "内核掉线自动重启，被清理后定时拉回",
                 Profiles.keepAlive(this), (b, checked) -> {
@@ -165,66 +270,26 @@ public class MainActivity extends Activity {
         Button batt = Ui.ghost(this, batteryOptimized() ? "后台白名单已开启 ✓" : "关闭电池优化（更稳）");
         batt.setEnabled(!batteryOptimized());
         batt.setOnClickListener(v -> askBattery());
-        battRow.addView(batt, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT));
+        battRow.addView(batt, new LinearLayout.LayoutParams(-1, -2));
         setCard.addView(battRow);
-        root.addView(setCard);
+        rootSet.addView(setCard);
+    }
 
-        // 版本更新（OTA）
-        root.addView(Ui.sectionTitle(this, "版本更新"));
+    private void buildMinePage() {
+        rootMine.addView(Ui.sectionTitle(this, "版本更新"));
         LinearLayout upCard = Ui.card(this);
         tvVer = Ui.title(this, "当前版本 " + UpdateManager.currentVersion(this));
         upCard.addView(tvVer);
-        tvUpdateMsg = Ui.sub(this, "直连 GitHub 检查更新；公司/家里网络不通时，填一个代理就能升");
+        tvUpdateMsg = Ui.sub(this, "自动依次尝试 直连 → gh-proxy.com → ghfast.top → ghproxy.net，"
+                + "前一个不通自动换下一个，不用手填代理");
         tvUpdateMsg.setPadding(0, Ui.dp(this, 4), 0, 0);
         upCard.addView(tvUpdateMsg);
 
-        etUpdateProxy = Ui.input(this, "http://192.168.1.2:7890 或 socks5://192.168.1.2:1080");
-        etUpdateProxy.setText(UpdateManager.proxySetting(this));
-        etUpdateProxy.setOnFocusChangeListener((v, has) -> {
-            if (!has) UpdateManager.setProxySetting(this, etUpdateProxy.getText().toString());
-        });
-        LinearLayout proxyField = Ui.field(this, "更新代理（留空则直连）", etUpdateProxy);
-        LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        plp.topMargin = Ui.dp(this, 10);
-        upCard.addView(proxyField, plp);
-
-        // 更新源：自动 / 直连 / 各加速站，点一下切换
-        LinearLayout srcRow = Ui.row(this);
-        srcRow.setPadding(0, Ui.dp(this, 10), 0, 0);
-        srcRow.addView(Ui.text(this, "更新源", 12, Ui.color(this, R.color.sub), false));
-        android.widget.HorizontalScrollView hsv = new android.widget.HorizontalScrollView(this);
-        hsv.setHorizontalScrollBarEnabled(false);
-        LinearLayout srcChips = Ui.row(this);
-        srcChips.setPadding(Ui.dp(this, 8), 0, 0, 0);
-        for (int i = 0; i < UpdateManager.MIRROR_NAMES.length; i++) {
-            final int idx = i;
-            TextView t = Ui.chip(this, UpdateManager.MIRROR_NAMES[i], Ui.color(this, R.color.sub));
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            lp.rightMargin = Ui.dp(this, 6);
-            t.setLayoutParams(lp);
-            t.setOnClickListener(v -> {
-                UpdateManager.setMirrorIndex(this, idx);
-                styleMirrorChips();
-                tvUpdateMsg.setText("更新源：" + UpdateManager.MIRROR_NAMES[idx]
-                        + (idx == 0 ? "（直连→gh-proxy→ghfast→ghproxy.net）" : ""));
-            });
-            mirrorChips.add(t);
-            srcChips.addView(t);
-        }
-        hsv.addView(srcChips);
-        srcRow.addView(hsv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        upCard.addView(srcRow);
-        styleMirrorChips();
-
         btnCheck = Ui.primary(this, "检查更新");
         btnCheck.setTextSize(14);
-        LinearLayout.LayoutParams clp2 = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        clp2.topMargin = Ui.dp(this, 10);
-        upCard.addView(btnCheck, clp2);
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(-1, -2);
+        clp.topMargin = Ui.dp(this, 10);
+        upCard.addView(btnCheck, clp);
         btnCheck.setOnClickListener(v -> {
             if (pendingUpdate != null) doDownload(pendingUpdate);
             else checkUpdate(false);
@@ -233,75 +298,21 @@ public class MainActivity extends Activity {
         upCard.addView(Ui.divider(this));
         upCard.addView(Ui.switchRow(this, "启动时自动检查", "每 6 小时最多查一次",
                 UpdateManager.autoCheck(this), (b, checked) -> UpdateManager.setAutoCheck(this, checked)));
-        root.addView(upCard);
+        rootMine.addView(upCard);
 
-        // 日志
-        root.addView(Ui.sectionTitle(this, "运行日志"));
-        LinearLayout logCard = Ui.card(this);
-        LinearLayout logHead = Ui.row(this);
-        logHead.addView(Ui.title(this, "内核与转发日志"),
-                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        TextView toggle = Ui.text(this, "最近 6 行", 12, Ui.color(this, R.color.primary), false);
-        toggle.setPadding(Ui.dp(this, 8), Ui.dp(this, 4), Ui.dp(this, 8), Ui.dp(this, 4));
-        toggle.setOnClickListener(v -> {
-            logExpanded = !logExpanded;
-            toggle.setText(logExpanded ? "收起" : "最近 6 行");
-            android.view.ViewGroup.LayoutParams lp = logScroll.getLayoutParams();
-            lp.height = Ui.dp(this, logExpanded ? 300 : 96);
-            logScroll.setLayoutParams(lp);
-            refreshStatus();
-        });
-        logHead.addView(toggle);
-        TextView clear = Ui.text(this, "清空", 12, Ui.color(this, R.color.sub), false);
-        clear.setPadding(Ui.dp(this, 8), Ui.dp(this, 4), Ui.dp(this, 8), Ui.dp(this, 4));
-        clear.setOnClickListener(v -> ProxyService.clearLogs());
-        logHead.addView(clear);
-        logCard.addView(logHead);
-
-        logBox = Ui.column(this);
-        logBox.setPadding(0, Ui.dp(this, 10), 0, 0);
-        tvLog = Ui.text(this, "", 11, Ui.color(this, R.color.logtext), false);
-        tvLog.setTypeface(Typeface.MONOSPACE);
-        tvLog.setPadding(Ui.dp(this, 12), Ui.dp(this, 8), Ui.dp(this, 12), Ui.dp(this, 8));
-        tvLog.setTextIsSelectable(true);
-        logScroll = new android.widget.ScrollView(this);
-        logScroll.setBackground(Ui.bg(this, R.drawable.logbg));
-        logScroll.setVerticalScrollBarEnabled(false);
-        LinearLayout.LayoutParams lslp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 96));
-        lslp.topMargin = 0;
-        logScroll.addView(tvLog);
-        logBox.addView(logScroll, lslp);
-        logCard.addView(logBox);
-
-        LinearLayout copyRow = Ui.row(this);
-        copyRow.setPadding(0, Ui.dp(this, 8), 0, 0);
-        Button copyLog = Ui.ghost(this, "复制日志");
-        Button copyDiag = Ui.ghost(this, "复制诊断");
-        LinearLayout.LayoutParams cr1 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        cr1.rightMargin = Ui.dp(this, 8);
-        copyRow.addView(copyLog, cr1);
-        copyRow.addView(copyDiag, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        copyLog.setOnClickListener(v -> {
-            copyToClipboard("meeko-log", logText());
-            Ui.toast(this, "日志已复制");
-        });
-        copyDiag.setOnClickListener(v -> {
-            copyToClipboard("meeko-diag", ProxyService.diagnostics(this));
-            Ui.toast(this, "诊断信息已复制");
-        });
-        logCard.addView(copyRow);
-        root.addView(logCard);
-
-        TextView tip = Ui.sub(this, "用法：手机连 WiFi 后，局域网电脑访问\n"
-                + "http://手机IP:控制端口/目标IP:端口\n"
-                + "例：http://192.168.2.100:8666/192.168.3.3:80\n"
-                + "也可把手机当 HTTP 代理（代理地址填 手机IP:控制端口），支持 HTTPS。");
-        tip.setPadding(Ui.dp(this, 6), Ui.dp(this, 16), Ui.dp(this, 6), 0);
-        root.addView(tip);
-
-        return scroll;
+        rootMine.addView(Ui.sectionTitle(this, "使用说明"));
+        LinearLayout helpCard = Ui.card(this);
+        TextView help = Ui.sub(this, "1. EasyTier 页：先填网络组（网络名称、网络密钥、初始节点），点右侧「启动」。\n\n"
+                + "2. 组网成功后点「启动转发」，电脑访问 http://手机IP:控制端口/目标IP:端口，"
+                + "例如 http://192.168.0.199:8666/192.168.3.3:80。\n\n"
+                + "3. 也可把手机当 HTTP 代理用：代理地址填 手机IP:控制端口，支持 HTTPS。\n\n"
+                + "4. 手机浏览器无法访问 6665-6669 端口，控制端口请用 8666 之类。\n\n"
+                + "5. 网络组卡片点一下展开详情，长按可删除；开关控制该组是否参与组网。");
+        helpCard.addView(help);
+        rootMine.addView(helpCard);
     }
+
+    // ---------------- 按钮 ----------------
 
     private void toggleKernel() {
         if (ProxyService.isRunning()) {
@@ -337,7 +348,10 @@ public class MainActivity extends Activity {
             if (p > 0 && p <= 65535) {
                 if (Profiles.ctrlPort(this) != p) {
                     Profiles.setCtrlPort(this, p);
-                    if (ProxyService.isRunning()) ServiceStarter.restart(this);
+                    if (ProxyService.isForwardOn()) {
+                        ServiceStarter.stopForward(this);
+                        handler.postDelayed(() -> ServiceStarter.startForward(this), 600);
+                    }
                 }
             } else {
                 etPort.setText(String.valueOf(Profiles.ctrlPort(this)));
@@ -346,6 +360,8 @@ public class MainActivity extends Activity {
             etPort.setText(String.valueOf(Profiles.ctrlPort(this)));
         }
     }
+
+    // ---------------- 刷新 ----------------
 
     private final Runnable refresh = new Runnable() {
         @Override
@@ -362,7 +378,8 @@ public class MainActivity extends Activity {
         tvStatus.setText(ProxyService.statusText());
         tvAddr.setText(ProxyService.lanIpText() + ":" + Profiles.ctrlPort(this));
         tvOnline.setText(ProxyService.states().size() + " 组配置");
-        btnToggle.setText(run ? "停止 EasyTier" : "启动 EasyTier");
+
+        btnToggle.setText(run ? "停止" : "启动");
         if (run) {
             btnToggle.setBackground(Ui.bg(this, R.drawable.btn_danger));
             btnToggle.setTextColor(Ui.color(this, R.color.bad));
@@ -373,16 +390,15 @@ public class MainActivity extends Activity {
         btnForward.setText(fwd ? "停止转发" : "启动转发");
         btnForward.setEnabled(run);
         btnForward.setAlpha(run ? 1f : 0.45f);
-        if (fwd) btnForward.setTextColor(Ui.color(this, R.color.primary));
-        else btnForward.setTextColor(Ui.color(this, R.color.sub));
+        btnForward.setTextColor(Ui.color(this, fwd ? R.color.primary : R.color.sub));
 
         StringBuilder sb = new StringBuilder();
-        java.util.List<String> all = ProxyService.logs();
-        int from = logExpanded ? Math.max(0, all.size() - 200) : Math.max(0, all.size() - 6);
+        List<String> all = ProxyService.logs();
+        int from = logExpanded ? Math.max(0, all.size() - 250) : Math.max(0, all.size() - 6);
         for (int i = from; i < all.size(); i++) sb.append(all.get(i)).append('\n');
         if (!sb.toString().equals(tvLog.getText().toString())) {
             tvLog.setText(sb.toString());
-            logScroll.post(() -> logScroll.fullScroll(android.view.View.FOCUS_DOWN));
+            logScroll.post(() -> logScroll.fullScroll(View.FOCUS_DOWN));
         }
     }
 
@@ -390,7 +406,7 @@ public class MainActivity extends Activity {
         List<Profile> list = Profiles.load(this);
         StringBuilder sig = new StringBuilder();
         for (Profile p : list) sig.append(p.id).append(p.title()).append(p.enabled).append(p.networkName);
-        for (ProxyService.NetState s : ProxyService.states()) sig.append(s.id).append(s.alive).append(s.virtualIp);
+        for (ProxyService.NetState s : ProxyService.states()) sig.append(s.id).append(s.alive).append(s.virtualIp).append(s.peers);
         if (sig.toString().equals(lastGroupSignature)) return;
         lastGroupSignature = sig.toString();
 
@@ -405,28 +421,40 @@ public class MainActivity extends Activity {
         }
     }
 
+    /** 一行网络组：默认收起，只显示名称 + 节点信息，点一下展开详情 */
     private View groupRow(final Profile p) {
         ProxyService.NetState st = null;
         for (ProxyService.NetState s : ProxyService.states()) if (s.id == p.id) st = s;
 
-        LinearLayout top = Ui.row(this);
-        top.setPadding(0, Ui.dp(this, 6), 0, Ui.dp(this, 6));
+        LinearLayout card = Ui.column(this);
+        card.setPadding(0, Ui.dp(this, 4), 0, Ui.dp(this, 4));
+
+        LinearLayout headRow = Ui.row(this);
+        headRow.setPadding(0, Ui.dp(this, 4), 0, Ui.dp(this, 4));
 
         View dot = new View(this);
         dot.setBackground(Ui.bg(this, st != null && st.alive ? R.drawable.dot_on : R.drawable.dot_off));
         LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(Ui.dp(this, 10), Ui.dp(this, 10));
         dlp.rightMargin = Ui.dp(this, 10);
-        top.addView(dot, dlp);
+        headRow.addView(dot, dlp);
 
         LinearLayout names = Ui.column(this);
         names.addView(Ui.text(this, p.title(), 15, Ui.color(this, R.color.text), true));
-        TextView meta = Ui.sub(this, "网络: " + (p.networkName.isEmpty() ? "—" : p.networkName)
-                + (st != null && !st.virtualIp.isEmpty() ? " · IP " + st.virtualIp : "")
-                + (st != null && st.peers > 0 ? " · " + st.peers + " 节点" : "")
+        String nodeInfo = "未启动";
+        if (st != null) {
+            if (st.alive) {
+                nodeInfo = (st.virtualIp.isEmpty() ? "已连上" : "IP " + st.virtualIp)
+                        + " · " + (st.peers > 0 ? st.peers + " 个节点" : "暂无其他节点");
+            } else {
+                nodeInfo = "等待连接";
+            }
+        }
+        TextView meta = Ui.sub(this, "网络 " + (p.networkName.isEmpty() ? "—" : p.networkName)
+                + " · " + nodeInfo
                 + (st != null && st.restarts > 0 ? " · 重连 " + st.restarts + " 次" : ""));
         meta.setPadding(0, Ui.dp(this, 2), 0, 0);
         names.addView(meta);
-        top.addView(names, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        headRow.addView(names, new LinearLayout.LayoutParams(0, -2, 1f));
 
         android.widget.Switch sw = new android.widget.Switch(this);
         sw.setChecked(p.enabled);
@@ -437,14 +465,43 @@ public class MainActivity extends Activity {
             lastGroupSignature = "";
             if (ProxyService.isRunning()) ServiceStarter.restart(this);
         });
-        top.addView(sw);
+        headRow.addView(sw);
 
-        top.setOnClickListener(v -> {
+        boolean expanded = expandedGroups.contains(p.id);
+        TextView arrow = Ui.text(this, expanded ? "收起" : "详情", 11, Ui.color(this, R.color.primary), false);
+        arrow.setPadding(Ui.dp(this, 8), Ui.dp(this, 2), Ui.dp(this, 2), Ui.dp(this, 2));
+        headRow.addView(arrow);
+
+        LinearLayout detail = Ui.column(this);
+        detail.setVisibility(expanded ? View.VISIBLE : View.GONE);
+        detail.setPadding(0, Ui.dp(this, 4), 0, Ui.dp(this, 6));
+        detail.addView(Ui.sub(this, "初始节点: " + (p.peers == null || p.peers.trim().isEmpty() ? "未填" : p.peers)
+                + "\n监听端口: " + (p.listenPort > 0 ? String.valueOf(p.listenPort) : "只出站不监听")
+                + " · SOCKS5: " + p.socksPort
+                + "\n虚拟 IP: " + (st != null && !st.virtualIp.isEmpty() ? st.virtualIp : "未分配")
+                + (st != null && st.peers > 0 ? " · 节点数: " + st.peers : "")
+                + (st != null && !st.lastError.isEmpty() ? "\n最近错误: " + st.lastError : "")));
+        Button edit = Ui.ghost(this, "编辑这一组");
+        edit.setTextColor(Ui.color(this, R.color.primary));
+        LinearLayout.LayoutParams elp = new LinearLayout.LayoutParams(-1, -2);
+        elp.topMargin = Ui.dp(this, 6);
+        edit.setOnClickListener(v -> {
             Intent i = new Intent(this, ProfileActivity.class);
             i.putExtra("id", p.id);
             startActivity(i);
         });
-        top.setOnLongClickListener(v -> {
+        detail.addView(edit, elp);
+
+        card.addView(headRow);
+        card.addView(detail);
+
+        headRow.setOnClickListener(v -> {
+            if (expandedGroups.contains(p.id)) expandedGroups.remove(p.id);
+            else expandedGroups.add(p.id);
+            lastGroupSignature = "";
+            refreshGroups();
+        });
+        headRow.setOnLongClickListener(v -> {
             new android.app.AlertDialog.Builder(this)
                     .setTitle("删除网络组")
                     .setMessage("确定删除「" + p.title() + "」？")
@@ -457,8 +514,10 @@ public class MainActivity extends Activity {
                     .show();
             return true;
         });
-        return top;
+        return card;
     }
+
+    // ---------------- 其它 ----------------
 
     private boolean batteryOptimized() {
         try {
@@ -483,25 +542,11 @@ public class MainActivity extends Activity {
         }
     }
 
-    private void styleMirrorChips() {
-        int sel = UpdateManager.mirrorIndex(this);
-        for (int i = 0; i < mirrorChips.size(); i++) {
-            TextView t = mirrorChips.get(i);
-            if (i == sel) {
-                t.setBackground(Ui.bg(this, R.drawable.chip));
-                t.setTextColor(Ui.color(this, R.color.primary));
-            } else {
-                t.setBackground(Ui.bg(this, R.drawable.btn_ghost));
-                t.setTextColor(Ui.color(this, R.color.sub));
-            }
-        }
-    }
-
     private void autoCheckUpdate() {
         if (!UpdateManager.autoCheck(this)) return;
         long last = UpdateManager.sp(this).getLong(UpdateManager.KEY_LAST_CHECK, 0);
         if (System.currentTimeMillis() - last < 6L * 3600_000L) return;
-        tvUpdateMsg.setText("正在检查新版本…");
+        if (tvUpdateMsg != null) tvUpdateMsg.setText("正在检查新版本…");
         checkUpdate(true);
     }
 
@@ -513,7 +558,7 @@ public class MainActivity extends Activity {
             if (err != null) {
                 btnCheck.setText(pendingUpdate != null ? "下载并安装 " + pendingUpdate.version : "检查更新");
                 tvUpdateMsg.setText("检查失败：" + err);
-                if (!silent) Ui.toast(this, "检查失败，可填代理后重试");
+                if (!silent) Ui.toast(this, "检查失败，稍后再试（会自动换源）");
                 return;
             }
             if (info == null) {
@@ -544,7 +589,7 @@ public class MainActivity extends Activity {
     private void doDownload(UpdateManager.Info info) {
         btnCheck.setEnabled(false);
         btnCheck.setText("准备下载…");
-        tvUpdateMsg.setText("正在下载 " + info.version + "，请保持前台…");
+        tvUpdateMsg.setText("正在下载 " + info.version + "，前一个源不通会自动换下一个");
         new Thread(() -> {
             try {
                 java.io.File f = UpdateManager.download(this, info, (done, total) -> {
@@ -562,7 +607,7 @@ public class MainActivity extends Activity {
                     btnCheck.setEnabled(true);
                     btnCheck.setText("下载并安装 " + info.version);
                     tvUpdateMsg.setText("下载失败：" + e.getMessage());
-                    Ui.toast(this, "下载失败，换个代理再试");
+                    Ui.toast(this, "下载失败，换个时间再试");
                 });
             }
         }, "ota-download").start();
@@ -581,11 +626,6 @@ public class MainActivity extends Activity {
         } catch (Exception e) {
             Ui.toast(this, "复制失败: " + e.getMessage());
         }
-    }
-
-    private int statusBarHeight() {
-        int id = getResources().getIdentifier("status_bar_height", "dimen", "android");
-        return id > 0 ? getResources().getDimensionPixelSize(id) : Ui.dp(this, 24);
     }
 
     private void requestNotificationPermission() {
