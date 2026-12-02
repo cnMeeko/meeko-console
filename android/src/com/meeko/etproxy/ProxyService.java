@@ -75,6 +75,8 @@ public class ProxyService extends Service {
         int restarts;
         long nextAttempt;
         boolean portWarned;
+        boolean triedUdp;
+        boolean dhcpWarned;
     }
 
     public static boolean isRunning() {
@@ -232,6 +234,42 @@ public class ProxyService extends Service {
      * 安卓上没有 /etc/resolv.conf，内核自带的域名解析经常 "resolve timeout"，
      * 这里先用系统 DNS 把节点域名解析成 IP，再交给内核。
      */
+    /** Java 侧先试一次 TCP 连接，区分「手机网络到节点不通」还是「内核问题」 */
+    private void probePeers(Profile p, List<String> peers) {
+        for (String u : peers) {
+            String uri = u;
+            int i = uri.indexOf("://");
+            if (i > 0) uri = uri.substring(i + 3);
+            int slash = uri.indexOf('/');
+            if (slash >= 0) uri = uri.substring(0, slash);
+            int c = uri.lastIndexOf(':');
+            if (c <= 0) continue;
+            String host = uri.substring(0, c);
+            int port;
+            try {
+                port = Integer.parseInt(uri.substring(c + 1));
+            } catch (Exception e) {
+                continue;
+            }
+            long t0 = System.currentTimeMillis();
+            java.net.Socket sock = new java.net.Socket();
+            try {
+                sock.connect(new java.net.InetSocketAddress(host, port), 3000);
+                log("[" + p.title() + "] 节点可达性 " + host + ":" + port + " OK（"
+                        + (System.currentTimeMillis() - t0) + "ms）");
+            } catch (Exception e) {
+                log("[" + p.title() + "] 节点可达性 " + host + ":" + port + " 失败（"
+                        + e.getClass().getSimpleName() + "），若一直是失败，说明当前网络到该节点被拦，"
+                        + "需要用 UDP / ws / wss 或换节点");
+            } finally {
+                try {
+                    sock.close();
+                } catch (Exception ignored) {
+                }
+            }
+        }
+    }
+
     String resolvePeer(String uri) {
         try {
             int i = uri.indexOf("://");
@@ -525,6 +563,14 @@ public class ProxyService extends Service {
         }
         if (!peers.isEmpty()) {
             for (int i = 0; i < peers.size(); i++) peers.set(i, resolvePeer(peers.get(i)));
+            if (!s.triedUdp) probePeers(p, peers);
+            else {
+                for (int i = 0; i < peers.size(); i++) {
+                    String u = peers.get(i);
+                    if (u.startsWith("tcp://")) peers.set(i, "udp://" + u.substring(6));
+                }
+                log("[" + p.title() + "] 本次用 UDP 入网：" + String.join(",", peers));
+            }
             cmd.add("--peers");
             cmd.add(String.join(",", peers));
         }
@@ -684,6 +730,24 @@ public class ProxyService extends Service {
                     if (!running) return;
                     NetState st = stateOf(s.profile.id);
                     if (s.process != null && s.process.isAlive()) {
+                        // TCP 入网 20s 还没有 peer：换成 udp:// 再试一次（很多移动网络封 TCP 出站）
+                        if (!s.triedUdp && st != null && st.peers <= 0 && now - s.lastStart > 20000
+                                && hasTcpPeer(s.profile)) {
+                            s.triedUdp = true;
+                            log("[" + s.profile.title() + "] TCP 20s 没连上节点，改用 UDP 入网重试");
+                            try {
+                                s.process.destroy();
+                            } catch (Exception ignored) {
+                            }
+                            s.nextAttempt = now + 2000;
+                            continue;
+                        }
+                        if (!s.dhcpWarned && st != null && st.peers > 0 && st.virtualIp.isEmpty()
+                                && now - s.lastStart > 25000) {
+                            s.dhcpWarned = true;
+                            log("[" + s.profile.title() + "] 已连上 " + st.peers + " 个节点但没分配到虚拟IP，"
+                                    + "可在网络组里手动填虚拟IP（如 10.0.0.6/24）再试");
+                        }
                         if (!s.portWarned && now - s.lastStart > 5000
                                 && !portOpen(s.profile.socksPort)) {
                             s.portWarned = true;
@@ -706,6 +770,11 @@ public class ProxyService extends Service {
         }, "et-watchdog");
         watchdog.setDaemon(true);
         watchdog.start();
+    }
+
+    private boolean hasTcpPeer(Profile p) {
+        if (p.peers == null) return false;
+        return p.peers.contains("tcp://") || p.peers.contains("://") == false;
     }
 
     private NetState stateOf(long id) {
