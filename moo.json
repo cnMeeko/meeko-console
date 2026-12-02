@@ -6,7 +6,7 @@
     "distributor": "cnMeeko",
     "generated_by": "fnos-fpk workflow (gen-source-index.py)",
     "description": "Meeko 面板的飞牛原生安装包源（x86 / arm），由 GitHub Action 自动构建与更新。",
-    "updated_at": "2026-12-02T01:03:10+08:00"
+    "updated_at": "2026-12-02T09:34:23+08:00"
   },
   "apps": {
     "meeko-console-client": {
@@ -143,6 +143,25 @@
               "size_mb": 47.63
             }
           }
+        },
+        "0.3.27": {
+          "updated_at": "2026-12-02T09:34:23+08:00",
+          "changelog": "EasyTier「自动转发」（动态端口代理）：EasyTier 卡片上只多一个开关。开启后本机监听控制端口 20000，局域网里没装 EasyTier 的裸设备访问 http://本机IP:20000/目标IP:端口 即可拿到一个临时端口（40000-50000 自动分配），流量经 EasyTier 虚拟网卡转发到对端子网，RDP / SSH / VNC / Web 都能用。\n默认 TTL 300 秒（?ttl=600 可指定，最长 3600），到期自动关闭并释放端口；同一目标重复访问复用隧道并顺延\n附带 /list、/close?port=、/check?target=、/health 接口，方便脚本调用\n开关状态存 proxy/config.json，面板重启后自动恢复\n连接记录写 proxy/records.jsonl（目标、本地端口、时间、是否复用），只保留最近 7 天，启动时与每 6 小时清理一次；面板只展示最近 12 条\n日志自动清理：面板、DDNS、NPS 客户端、EasyTier、动态端口代理、备份的日志统一按天落盘 <数据目录>/logs/<功能>-YYYY-MM-DD.log，只保留最近 3 天（启动清一次 + 每 6 小时检查，按文件名日期判断，老日志按 mtime），可用 LOG_KEEP_DAYS 调整。\n飞牛版与 OpenWrt/iStoreOS 版共用同一份 server/，两个架构的 fpk / ipk 都会带上这两个功能；开自动转发时记得放行 20000 与 40000-50000。",
+          "os_min_version": "0.9.0",
+          "packages": {
+            "x86": {
+              "download_url": "https://github.com/cnMeeko/meeko-console/releases/download/v0.3.27/meeko-console-client_0.3.27_x86.fpk",
+              "sha256": "7de4f0107a96c9d6c18d29af0e6bafa18c05eb5507ceef7391b5ae01564630f5",
+              "size": 53494530,
+              "size_mb": 51.02
+            },
+            "arm": {
+              "download_url": "https://github.com/cnMeeko/meeko-console/releases/download/v0.3.27/meeko-console-client_0.3.27_arm.fpk",
+              "sha256": "a93c3896d2560b05a4d50c9644149bf0f73af1ac866097a0d873f4bf693488dd",
+              "size": 49945580,
+              "size_mb": 47.63
+            }
+          }
         }
       },
       "display_name": "Meeko 面板",
@@ -164,12 +183,12 @@
       "preview_urls": [],
       "download_count": 0,
       "first_release_at": "2026-12-01T22:29:48+08:00",
-      "updated_at": "2026-12-02T01:03:10+08:00",
-      "version": "0.3.26",
-      "download_url": "https://github.com/cnMeeko/meeko-console/releases/download/v0.3.26/meeko-console-client_0.3.26_x86.fpk",
-      "sha256": "003bfc15b83ce6a49f24c9bb018defd981b4a2af31bbe040e409a5debe234ff4",
-      "size": 53487977,
-      "size_mb": 51.01,
+      "updated_at": "2026-12-02T09:34:23+08:00",
+      "version": "0.3.27",
+      "download_url": "https://github.com/cnMeeko/meeko-console/releases/download/v0.3.27/meeko-console-client_0.3.27_x86.fpk",
+      "sha256": "7de4f0107a96c9d6c18d29af0e6bafa18c05eb5507ceef7391b5ae01564630f5",
+      "size": 53494530,
+      "size_mb": 51.02,
       "service_port": "9443"
     }
   }
