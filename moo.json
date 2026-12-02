@@ -6,7 +6,7 @@
     "distributor": "cnMeeko",
     "generated_by": "fnos-fpk workflow (gen-source-index.py)",
     "description": "Meeko 面板的飞牛原生安装包源（x86 / arm），由 GitHub Action 自动构建与更新。",
-    "updated_at": "2026-12-02T13:17:14+08:00"
+    "updated_at": "2026-12-02T13:38:33+08:00"
   },
   "apps": {
     "meeko-console-client": {
@@ -333,6 +333,25 @@
               "size_mb": 47.64
             }
           }
+        },
+        "0.3.39": {
+          "updated_at": "2026-12-02T13:38:33+08:00",
+          "changelog": "「自动转发」卡片只保留一个开关 + 连接记录：去掉「控制端口」输入框和「保存 / 自检 / 测试转发」三个按钮，端口统一在安装向导里设置（默认 6666）。",
+          "os_min_version": "0.9.0",
+          "packages": {
+            "x86": {
+              "download_url": "https://github.com/cnMeeko/meeko-console/releases/download/v0.3.39/meeko-console-client_0.3.39_x86.fpk",
+              "sha256": "0a5febb34271edb908d4a18cfa067a65c8323b4052f671e49c2905b194587fdd",
+              "size": 53501914,
+              "size_mb": 51.02
+            },
+            "arm": {
+              "download_url": "https://github.com/cnMeeko/meeko-console/releases/download/v0.3.39/meeko-console-client_0.3.39_arm.fpk",
+              "sha256": "6ee49e152d7f103b1c45c88b5998aa4ba6be6aa94a18706f554faff347cb8651",
+              "size": 49956392,
+              "size_mb": 47.64
+            }
+          }
         }
       },
       "display_name": "Meeko 面板",
@@ -354,11 +373,11 @@
       "preview_urls": [],
       "download_count": 0,
       "first_release_at": "2026-12-01T22:29:48+08:00",
-      "updated_at": "2026-12-02T13:17:14+08:00",
-      "version": "0.3.38",
-      "download_url": "https://github.com/cnMeeko/meeko-console/releases/download/v0.3.38/meeko-console-client_0.3.38_x86.fpk",
-      "sha256": "6dd0f7958801fa7ee6643b565e7c0098e9a2209810ea1a2d00b8db0c3cbe1890",
-      "size": 53501848,
+      "updated_at": "2026-12-02T13:38:33+08:00",
+      "version": "0.3.39",
+      "download_url": "https://github.com/cnMeeko/meeko-console/releases/download/v0.3.39/meeko-console-client_0.3.39_x86.fpk",
+      "sha256": "0a5febb34271edb908d4a18cfa067a65c8323b4052f671e49c2905b194587fdd",
+      "size": 53501914,
       "size_mb": 51.02,
       "service_port": "9443"
     }
