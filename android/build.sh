@@ -30,9 +30,10 @@ mkdir -p build/stage/lib/arm64-v8a build/stage/lib/armeabi-v7a
 cp libs/libeasytiercore.so build/stage/lib/arm64-v8a/libeasytiercore.so
 cp libs/armeabi-v7a/libeasytiercore.so build/stage/lib/armeabi-v7a/libeasytiercore.so
 cp build/dex/classes.dex build/stage/classes.dex
-(cd build/stage && zip -q -0 ../unsigned.apk classes.dex lib/arm64-v8a/libeasytiercore.so lib/armeabi-v7a/libeasytiercore.so)
+(cd build/stage && zip -q ../unsigned.apk classes.dex lib/arm64-v8a/libeasytiercore.so lib/armeabi-v7a/libeasytiercore.so)
 
-"$BT/zipalign" -f 4 build/unsigned.apk build/aligned.apk
+# -p：让未压缩的 .so 按页对齐。之前少了 -p，国产 ROM 装包会直接报「解包错误」。
+"$BT/zipalign" -f -p 4 build/unsigned.apk build/aligned.apk
 
 if [ ! -f meeko.keystore ]; then
   keytool -genkeypair -v -keystore meeko.keystore -storepass meeko123 -keypass meeko123 \
