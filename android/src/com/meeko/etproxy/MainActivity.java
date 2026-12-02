@@ -36,6 +36,7 @@ public class MainActivity extends Activity {
     private LinearLayout rootEasy, rootSet, rootMine;
     private ScrollView scEasy, scSet, scMine;
     private LinearLayout groupBox, logBox, navBar, peerBox, fwdBox;
+    private FrameLayout overlay;
     private String lastPeerSig = "";
     private TextView tvStatus, tvAddr, tvOnline, tvLog, tvEmpty;
     private Button btnToggle, btnForward, btnCheck;
@@ -339,6 +340,39 @@ public class MainActivity extends Activity {
     }
 
     private void buildMinePage() {
+        rootMine.addView(Ui.sectionTitle(this, "后台运行"));
+        LinearLayout bgBox = Ui.column(this);
+        bgBox.addView(Ui.switchRow(this, "开机自动运行", "开机或应用更新后自动恢复上次的运行状态",
+                Profiles.autoStart(this), (b, checked) -> Profiles.setAutoStart(this, checked)));
+        bgBox.addView(Ui.divider(this));
+        bgBox.addView(Ui.switchRow(this, "后台保活 / 断线重连", "内核掉线自动重启，被清理后定时拉回",
+                Profiles.keepAlive(this), (b, checked) -> {
+                    Profiles.setKeepAlive(this, checked);
+                    if (checked) {
+                        KeepAliveJob.schedule(this);
+                        KeepAliveReceiver.schedule(this, 60_000);
+                    } else {
+                        KeepAliveJob.cancel(this);
+                        KeepAliveReceiver.cancel(this);
+                    }
+                }));
+        bgBox.addView(Ui.divider(this));
+        LinearLayout battRow = Ui.row(this);
+        battRow.setPadding(0, Ui.dp(this, 12), 0, Ui.dp(this, 4));
+        Button batt = Ui.ghost(this, batteryOptimized() ? "后台白名单已开启 ✓" : "加入后台白名单（关闭电池优化）");
+        batt.setEnabled(!batteryOptimized());
+        batt.setOnClickListener(v -> askBattery());
+        battRow.addView(batt, new LinearLayout.LayoutParams(-1, -2));
+        bgBox.addView(battRow);
+        rootMine.addView(bgBox);
+
+        rootMine.addView(Ui.sectionTitle(this, "工具"));
+        LinearLayout linkBox = Ui.column(this);
+        linkBox.addView(linkRow("运行日志", "查看内核与转发日志 / 复制诊断", v -> openLogOverlay()));
+        linkBox.addView(Ui.divider(this));
+        linkBox.addView(linkRow("使用说明", "用法、代理设置与网络组说明", v -> openHelpOverlay()));
+        rootMine.addView(linkBox);
+
         rootMine.addView(Ui.sectionTitle(this, "版本更新"));
         LinearLayout upCard = Ui.card(this);
         tvVer = Ui.title(this, "当前版本 " + UpdateManager.currentVersion(this));
@@ -370,69 +404,100 @@ public class MainActivity extends Activity {
         upCard.addView(Ui.switchRow(this, "启动时自动检查", "每 6 小时最多查一次",
                 UpdateManager.autoCheck(this), (b, checked) -> UpdateManager.setAutoCheck(this, checked)));
         rootMine.addView(upCard);
+    }
 
-        rootMine.addView(Ui.sectionTitle(this, "后台运行"));
-        LinearLayout bgCard = Ui.card(this);
-        bgCard.addView(Ui.switchRow(this, "开机自动运行", "开机或应用更新后自动恢复上次的运行状态",
-                Profiles.autoStart(this), (b, checked) -> Profiles.setAutoStart(this, checked)));
-        bgCard.addView(Ui.switchRow(this, "后台保活 / 断线重连", "内核掉线自动重启，被清理后定时拉回",
-                Profiles.keepAlive(this), (b, checked) -> {
-                    Profiles.setKeepAlive(this, checked);
-                    if (checked) {
-                        KeepAliveJob.schedule(this);
-                        KeepAliveReceiver.schedule(this, 60_000);
-                    } else {
-                        KeepAliveJob.cancel(this);
-                        KeepAliveReceiver.cancel(this);
-                    }
-                }));
-        LinearLayout battRow = Ui.row(this);
-        battRow.setPadding(0, Ui.dp(this, 10), 0, 0);
-        Button batt = Ui.ghost(this, batteryOptimized() ? "后台白名单已开启 ✓" : "关闭电池优化（更稳）");
-        batt.setEnabled(!batteryOptimized());
-        batt.setOnClickListener(v -> askBattery());
-        battRow.addView(batt, new LinearLayout.LayoutParams(-1, -2));
-        bgCard.addView(battRow);
-        rootMine.addView(bgCard);
+    /** 一行可点击进入全屏页面的链接 */
+    private View linkRow(String title, String desc, View.OnClickListener click) {
+        LinearLayout row = Ui.row(this);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(Ui.dp(this, 12), Ui.dp(this, 12), Ui.dp(this, 12), Ui.dp(this, 12));
+        row.setBackgroundColor(0x00000000);
+        LinearLayout col = Ui.column(this);
+        col.addView(Ui.text(this, title, 14, Ui.color(this, R.color.text), true));
+        TextView d = Ui.sub(this, desc);
+        d.setPadding(0, Ui.dp(this, 3), 0, 0);
+        col.addView(d);
+        row.addView(col, new LinearLayout.LayoutParams(0, -2, 1f));
+        row.addView(Ui.text(this, "›", 20, Ui.color(this, R.color.sub), false));
+        row.setOnClickListener(click);
+        return row;
+    }
 
-        // 运行日志（默认最近 6 行）
-        rootMine.addView(Ui.sectionTitle(this, "运行日志"));
-        LinearLayout logCard = Ui.card(this);
-        LinearLayout logHead = Ui.row(this);
-        logHead.addView(Ui.title(this, "内核与转发日志"),
+    // ---------------- 全屏子页面 ----------------
+
+    private void openOverlay(String title, View content) {
+        if (overlay != null) return;
+        ViewGroup holder = findViewById(android.R.id.content);
+        overlay = new FrameLayout(this);
+        overlay.setBackgroundColor(0xFFF3F4F7);
+        LinearLayout col = Ui.column(this);
+
+        LinearLayout bar = Ui.row(this);
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        bar.setBackgroundColor(Color.WHITE);
+        bar.setPadding(Ui.dp(this, 6), Ui.dp(this, 6), Ui.dp(this, 12), Ui.dp(this, 6));
+        TextView back = Ui.text(this, "‹ 返回", 14, Ui.color(this, R.color.primary), true);
+        back.setPadding(Ui.dp(this, 8), Ui.dp(this, 10), Ui.dp(this, 8), Ui.dp(this, 10));
+        back.setOnClickListener(v -> closeOverlay());
+        bar.addView(back);
+        bar.addView(Ui.text(this, title, 15, Ui.color(this, R.color.text), true),
                 new LinearLayout.LayoutParams(0, -2, 1f));
-        TextView toggle = Ui.text(this, "最近 6 行", 11, Ui.color(this, R.color.primary), false);
-        toggle.setPadding(Ui.dp(this, 6), Ui.dp(this, 4), Ui.dp(this, 6), Ui.dp(this, 4));
-        toggle.setOnClickListener(v -> {
-            logExpanded = !logExpanded;
-            toggle.setText(logExpanded ? "收起" : "最近 6 行");
-            ViewGroup.LayoutParams lp = logScroll.getLayoutParams();
-            lp.height = Ui.dp(this, logExpanded ? 280 : 84);
-            logScroll.setLayoutParams(lp);
-            refreshStatus();
-        });
-        logHead.addView(toggle);
-        TextView clear = Ui.text(this, "清空", 11, Ui.color(this, R.color.sub), false);
-        clear.setPadding(Ui.dp(this, 6), Ui.dp(this, 4), 0, Ui.dp(this, 4));
-        clear.setOnClickListener(v -> ProxyService.clearLogs());
-        logHead.addView(clear);
-        logCard.addView(logHead);
+        col.addView(bar, new LinearLayout.LayoutParams(-1, -2));
 
-        logBox = Ui.column(this);
-        logBox.setPadding(0, Ui.dp(this, 8), 0, 0);
+        View line = new View(this);
+        line.setBackgroundColor(Ui.color(this, R.color.line));
+        col.addView(line, new LinearLayout.LayoutParams(-1, Ui.dp(this, 1)));
+
+        col.addView(content, new LinearLayout.LayoutParams(-1, 0, 1f));
+        overlay.addView(col, new FrameLayout.LayoutParams(-1, -1));
+        holder.addView(overlay, new FrameLayout.LayoutParams(-1, -1));
+    }
+
+    private void closeOverlay() {
+        if (overlay == null) return;
+        ViewGroup holder = findViewById(android.R.id.content);
+        holder.removeView(overlay);
+        overlay = null;
+        tvLog = null;
+        logScroll = null;
+        logBox = null;
+    }
+
+    @Override
+    public void onBackPressed() {
+        if (overlay != null) {
+            closeOverlay();
+            return;
+        }
+        super.onBackPressed();
+    }
+
+    private void openLogOverlay() {
+        LinearLayout body = Ui.column(this);
+        body.setPadding(Ui.dp(this, 14), Ui.dp(this, 12), Ui.dp(this, 14), Ui.dp(this, 18));
+
+        LinearLayout head = Ui.row(this);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        head.addView(Ui.title(this, "内核与转发日志"), new LinearLayout.LayoutParams(0, -2, 1f));
+        TextView clear = Ui.text(this, "清空", 12, Ui.color(this, R.color.sub), false);
+        clear.setPadding(Ui.dp(this, 8), Ui.dp(this, 4), 0, Ui.dp(this, 4));
+        clear.setOnClickListener(v -> ProxyService.clearLogs());
+        head.addView(clear);
+        body.addView(head);
+
         tvLog = Ui.text(this, "", 11, Ui.color(this, R.color.logtext), false);
         tvLog.setTypeface(Typeface.MONOSPACE);
         tvLog.setPadding(Ui.dp(this, 10), Ui.dp(this, 8), Ui.dp(this, 10), Ui.dp(this, 8));
         tvLog.setTextIsSelectable(true);
         logScroll = new ScrollView(this);
         logScroll.setBackground(Ui.bg(this, R.drawable.logbg));
-        logScroll.setVerticalScrollBarEnabled(false);
         logScroll.addView(tvLog);
-        logBox.addView(logScroll, new LinearLayout.LayoutParams(-1, Ui.dp(this, 84)));
-        logCard.addView(logBox);
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(-1, 0, 1f);
+        slp.topMargin = Ui.dp(this, 8);
+        body.addView(logScroll, slp);
 
         LinearLayout copyRow = Ui.row(this);
-        copyRow.setPadding(0, Ui.dp(this, 8), 0, 0);
+        copyRow.setPadding(0, Ui.dp(this, 10), 0, 0);
         Button copyLog = Ui.ghost(this, "复制日志");
         Button copyDiag = Ui.ghost(this, "复制诊断");
         LinearLayout.LayoutParams cr1 = new LinearLayout.LayoutParams(0, -2, 1f);
@@ -447,18 +512,29 @@ public class MainActivity extends Activity {
             copyToClipboard("meeko-diag", ProxyService.diagnostics(this));
             Ui.toast(this, "诊断信息已复制");
         });
-        logCard.addView(copyRow);
-        rootMine.addView(logCard);
-        rootMine.addView(Ui.sectionTitle(this, "使用说明"));
-        LinearLayout helpCard = Ui.card(this);
-        TextView help = Ui.sub(this, "1. EasyTier 页：先填网络组（网络名称、网络密钥、初始节点），点右侧「启动」。\n\n"
+        body.addView(copyRow);
+
+        openOverlay("运行日志", body);
+        refreshStatus();
+    }
+
+    private void openHelpOverlay() {
+        LinearLayout body = Ui.column(this);
+        body.setPadding(Ui.dp(this, 16), Ui.dp(this, 14), Ui.dp(this, 16), Ui.dp(this, 24));
+        TextView help = Ui.text(this, "1. EasyTier 页：先填网络组（网络名称、网络密钥、初始节点），点右侧「启动」。\n\n"
                 + "2. 组网成功后点「启动转发」，电脑访问 http://手机IP:控制端口/目标IP:端口，"
                 + "例如 http://192.168.0.199:8666/192.168.3.3:80。\n\n"
                 + "3. 也可把手机当 HTTP 代理用：代理地址填 手机IP:控制端口，支持 HTTPS。\n\n"
                 + "4. 手机浏览器无法访问 6665-6669 端口，控制端口请用 8666 之类。\n\n"
-                + "5. 网络组卡片点一下展开详情，长按可删除；开关控制该组是否参与组网。");
-        helpCard.addView(help);
-        rootMine.addView(helpCard);
+                + "5. 转发设置页可加「手动转发」：一条固定映射 本地端口 → 目标 IP:端口，长期有效、不占虚拟 IP、不会自动释放。\n\n"
+                + "6. 自动转发（路径方式）连接空闲 5 分钟会自动释放，属正常现象。\n\n"
+                + "7. 网络组卡片点一下展开详情，长按可删除；开关控制该组是否参与组网。\n\n"
+                + "8. 我的 → 后台运行：开机自动运行、后台保活、电池优化白名单，三项都开更稳。", 14, Ui.color(this, R.color.text), false);
+        help.setLineSpacing(Ui.dp(this, 4), 1.15f);
+        ScrollView sv = new ScrollView(this);
+        sv.addView(help);
+        body.addView(sv, new LinearLayout.LayoutParams(-1, 0, 1f));
+        openOverlay("使用说明", body);
     }
 
     // ---------------- 按钮 ----------------
@@ -554,9 +630,9 @@ public class MainActivity extends Activity {
         List<String> all = ProxyService.logs();
         int from = logExpanded ? Math.max(0, all.size() - 250) : Math.max(0, all.size() - 6);
         for (int i = from; i < all.size(); i++) sb.append(all.get(i)).append('\n');
-        if (!sb.toString().equals(tvLog.getText().toString())) {
+        if (tvLog != null && !sb.toString().equals(tvLog.getText().toString())) {
             tvLog.setText(sb.toString());
-            logScroll.post(() -> logScroll.fullScroll(View.FOCUS_DOWN));
+            if (logScroll != null) logScroll.post(() -> logScroll.fullScroll(View.FOCUS_DOWN));
         }
     }
 
