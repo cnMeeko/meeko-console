@@ -343,11 +343,13 @@ public class MainActivity extends Activity {
     }
 
     private void buildMinePage() {
-        LinearLayout bgBox = Ui.column(this);
-        bgBox.addView(Ui.switchRow(this, "开机自动运行", "开机或应用更新后自动恢复上次的运行状态",
-                Profiles.autoStart(this), (b, checked) -> Profiles.setAutoStart(this, checked)));
-        bgBox.addView(Ui.divider(this));
-        bgBox.addView(Ui.switchRow(this, "后台保活 / 断线重连", "内核掉线自动重启，被清理后定时拉回",
+        LinearLayout card = Ui.card(this);
+        card.setPadding(0, 0, 0, 0);
+
+        card.addView(mineRow("开机自动运行", "开机或应用更新后自动恢复上次的运行状态", mineSwitch(
+                Profiles.autoStart(this), (b, checked) -> Profiles.setAutoStart(this, checked)), null));
+        card.addView(mineDivider());
+        card.addView(mineRow("后台保活 / 断线重连", "内核掉线自动重启，被清理后定时拉回", mineSwitch(
                 Profiles.keepAlive(this), (b, checked) -> {
                     Profiles.setKeepAlive(this, checked);
                     if (checked) {
@@ -357,64 +359,65 @@ public class MainActivity extends Activity {
                         KeepAliveJob.cancel(this);
                         KeepAliveReceiver.cancel(this);
                     }
-                }));
-        bgBox.addView(Ui.divider(this));
-        bgBox.addView(batterySwitchRow());
-        rootMine.addView(bgBox);
+                }), null));
+        card.addView(mineDivider());
+        card.addView(mineRow("后台白名单",
+                batteryOptimized() ? "已加入白名单（已允许后台运行）" : "未加入，拨开右侧开关去系统设置允许",
+                mineSwitch(batteryOptimized(), (b, checked) -> {
+                    if (checked && !batteryOptimized()) {
+                        askBattery();
+                    } else if (!checked && batteryOptimized()) {
+                        b.setChecked(true);
+                        Ui.toast(MainActivity.this, "如需恢复限制，请到系统设置里手动开启电池优化");
+                    }
+                }), null));
+        card.addView(mineDivider());
+        card.addView(mineRow("运行日志", "查看内核与转发日志 / 复制诊断", mineChevron(), v -> openLogOverlay()));
+        card.addView(mineDivider());
+        card.addView(mineRow("使用说明", "用法、代理设置与网络组说明", mineChevron(), v -> openHelpOverlay()));
+        card.addView(mineDivider());
+        card.addView(mineRow("版本更新", "当前 " + UpdateManager.currentVersion(this) + "，检查并安装新版本",
+                mineChevron(), v -> openVersionOverlay()));
+        card.addView(mineDivider());
+        card.addView(mineRow("关于", "版本、设备信息、项目地址与反馈入口", mineChevron(), v -> openAboutOverlay()));
 
-        rootMine.addView(Ui.spacerH(this, 8));
-        LinearLayout linkBox = Ui.card(this);
-        linkBox.setPadding(0, 0, 0, 0);
-        linkBox.addView(linkRow("运行日志", "查看内核与转发日志 / 复制诊断", v -> openLogOverlay()));
-        linkBox.addView(Ui.divider(this));
-        linkBox.addView(linkRow("使用说明", "用法、代理设置与网络组说明", v -> openHelpOverlay()));
-        linkBox.addView(Ui.divider(this));
-        linkBox.addView(linkRow("版本更新", "当前 " + UpdateManager.currentVersion(this) + "，检查并安装新版本",
-                v -> openVersionOverlay()));
-        linkBox.addView(Ui.divider(this));
-        linkBox.addView(linkRow("关于", "版本、设备信息、项目地址与反馈入口", v -> openAboutOverlay()));
-        rootMine.addView(linkBox);
+        rootMine.addView(card);
     }
 
-    /** 后台白名单：与上面两行同样的开关样式，拨开时跳系统授权 */
-    private View batterySwitchRow() {
-        boolean on = batteryOptimized();
-        LinearLayout r = Ui.row(this);
-        r.setPadding(0, Ui.dp(this, 8), 0, Ui.dp(this, 8));
-        LinearLayout texts = Ui.column(this);
-        texts.addView(Ui.text(this, "后台白名单", 14, Ui.color(this, R.color.text), false));
-        TextView sub = Ui.sub(this, on ? "已加入白名单（已允许后台运行）" : "未加入，拨开右侧开关去系统设置允许");
-        sub.setPadding(0, Ui.dp(this, 2), 0, 0);
-        texts.addView(sub);
-        r.addView(texts, new LinearLayout.LayoutParams(0, -2, 1f));
-        android.widget.Switch sw = new android.widget.Switch(this);
-        sw.setChecked(on);
-        sw.setOnCheckedChangeListener((b, checked) -> {
-            if (checked && !batteryOptimized()) {
-                askBattery();
-            } else if (!checked && batteryOptimized()) {
-                b.setChecked(true);
-                Ui.toast(this, "如需恢复限制，请到系统设置里手动开启电池优化");
-            }
-        });
-        r.addView(sw);
-        return r;
-    }
-
-    /** 一行可点击进入全屏页面的链接 */
-    private View linkRow(String title, String desc, View.OnClickListener click) {
+    /** 我的页统一列表行：标题 + 说明 + 右侧控件，七行同一套尺寸与间距 */
+    private View mineRow(String title, String desc, View right, View.OnClickListener click) {
         LinearLayout row = Ui.row(this);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(Ui.dp(this, 12), Ui.dp(this, 12), Ui.dp(this, 12), Ui.dp(this, 12));
+        row.setPadding(Ui.dp(this, 16), Ui.dp(this, 14), Ui.dp(this, 14), Ui.dp(this, 14));
         LinearLayout col = Ui.column(this);
-        col.addView(Ui.text(this, title, 14, Ui.color(this, R.color.text), true));
+        col.addView(Ui.text(this, title, 15, Ui.color(this, R.color.text), true));
         TextView d = Ui.sub(this, desc);
-        d.setPadding(0, Ui.dp(this, 3), 0, 0);
+        d.setPadding(0, Ui.dp(this, 4), 0, 0);
         col.addView(d);
         row.addView(col, new LinearLayout.LayoutParams(0, -2, 1f));
-        row.addView(Ui.text(this, "›", 20, Ui.color(this, R.color.sub), false));
-        row.setOnClickListener(click);
+        if (right != null) row.addView(right);
+        if (click != null) row.setOnClickListener(click);
         return row;
+    }
+
+    private View mineSwitch(boolean checked, android.widget.CompoundButton.OnCheckedChangeListener l) {
+        android.widget.Switch sw = new android.widget.Switch(this);
+        sw.setChecked(checked);
+        sw.setOnCheckedChangeListener(l);
+        return sw;
+    }
+
+    private View mineChevron() {
+        return Ui.text(this, "›", 22, Ui.color(this, R.color.sub), false);
+    }
+
+    private View mineDivider() {
+        View v = new View(this);
+        v.setBackgroundColor(Ui.color(this, R.color.line));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, Ui.dp(this, 1));
+        lp.leftMargin = Ui.dp(this, 16);
+        v.setLayoutParams(lp);
+        return v;
     }
 
     // ---------------- 全屏子页面 ----------------
