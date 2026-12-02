@@ -91,6 +91,23 @@
   .sw i::after { content:""; position:absolute; top:2px; left:2px; width:18px; height:18px; border-radius:50%; background:#fff; transition:left .2s; box-shadow:0 1px 3px rgba(0,0,0,.2); }
   .sw input:checked + i { background:#2563eb; }
   .sw input:checked + i::after { left:20px; }
+  .port-table { border:1px solid #e5eaf1; border-radius:12px; overflow:hidden; background:#fff; }
+  .port-row { display:grid; grid-template-columns:84px 58px 1fr 42px; gap:8px; align-items:center; padding:8px 10px; border-top:1px solid #eef2f7; font-size:12.5px; color:#475569; }
+  .port-row:first-child { border-top:0; }
+  .port-head { background:#f7f9fc; font-weight:600; color:#64748b; font-size:12px; }
+  .port-row span { min-width:0; }
+  .port-row code { font-size:12px; color:#0f172a; }
+  .port-row span:nth-child(1) code { font-size:11.5px; white-space:nowrap; }
+  .port-row span:nth-child(1) code { display:inline-block; line-height:1.5; }
+  .req { text-align:center; font-size:11.5px; border-radius:6px; padding:2px 0; }
+  .req.must { color:#b91c1c; background:#fef2f2; }
+  .req.mute { color:#94a3b8; background:#f1f5f9; }
+  .port-out { margin:0 0 0 16px; padding:0; font-size:12.5px; color:#475569; line-height:1.7; }
+  .port-out li { margin:0; }
+  @media (max-width:520px) {
+    .port-row { grid-template-columns:76px 44px 1fr 38px; font-size:12px; padding:7px 8px; gap:6px; }
+    .port-head span:nth-child(2) { display:none; }
+  }
   .px-port { display:flex; align-items:center; gap:8px; margin:0 0 8px; font-size:12px; color:#475569; }
   .px-port span { flex:none; }
   .px-port input { width:96px; padding:5px 8px; border:1px solid #d7dee8; border-radius:8px; font-size:12px; background:#fff; color:#0f172a; -webkit-appearance:none; margin:0; }
@@ -542,6 +559,29 @@
           </div>
           <div id="qiniuList"><div class="empty">尚未读取备份列表</div></div>
           <p class="msg" id="qiniuListMsg"></p>
+        </div>
+
+        <div class="ddns-sec">
+          <div class="ddns-sec-title">使用说明 · 端口开放</div>
+          <p class="desc" style="margin:0 0 10px">客户端各功能分别占用下表端口，<b>标「必开」的端口需要在设备防火墙里放行</b>（来源建议限内网 / 可信网段）。没开的端口对应功能会连不上，但不会影响其它功能。</p>
+          <div class="port-table">
+            <div class="port-row port-head"><span>端口</span><span>协议</span><span>用途</span><span>要求</span></div>
+            <div class="port-row"><span><code>9443</code></span><span>TCP</span><span>面板管理页，浏览器访问 <code>http://设备IP:9443</code></span><span class="req must">必开</span></div>
+            <div class="port-row"><span><code>8443</code></span><span>TCP</span><span>HTTPS 站点端口，域名反代与证书签发都走这里（想用 443 可在 Caddyfile 改 https_port）</span><span class="req must">必开</span></div>
+            <div class="port-row"><span><code>8980</code></span><span>TCP</span><span>HTTP→HTTPS 跳转，仅勾选「访问 HTTP 时重定向」后监听（也可改成 80）</span><span class="req">按需</span></div>
+            <div class="port-row"><span><code>11010</code><br><code>11011-11013</code></span><span>TCP+UDP</span><span>EasyTier 组网监听端口；内核会派生相邻端口（wg/ws、quic/wss、faketcp），所以整段一起放行</span><span class="req must">必开</span></div>
+            <div class="port-row"><span><code>20000</code></span><span>TCP</span><span>「自动转发」控制口，开启自动转发后才会监听，面板里可改</span><span class="req">按需</span></div>
+            <div class="port-row"><span><code>40000-50000</code></span><span>TCP</span><span>「自动转发」临时隧道端口池，开启自动转发后使用</span><span class="req">按需</span></div>
+            <div class="port-row"><span><code>15888</code></span><span>TCP</span><span>EasyTier 状态 RPC，只监听 <code>127.0.0.1</code>，用来显示已连接节点</span><span class="req mute">无需</span></div>
+            <div class="port-row"><span><code>9600</code></span><span>TCP</span><span>面板内部端口，只监听 <code>127.0.0.1</code>，由 Caddy 反代</span><span class="req mute">无需</span></div>
+          </div>
+          <p class="desc" style="margin:10px 0 6px"><b>出站方向</b>（一般默认放行，若做了出站限流需额外允许）：</p>
+          <ul class="port-out">
+            <li><code>80 / 443</code> TCP：Let's Encrypt 签发与续期、DDNS 服务商 API、七牛云 Kodo 备份、NPS 客户端连接服务端</li>
+            <li><code>11010</code> TCP+UDP 及以上：EasyTier 连接初始节点 / 中继</li>
+            <li>EasyTier 初始节点若用自定义端口（如 <code>1.2.3.4:22022</code>），该端口也要能出站</li>
+          </ul>
+          <p class="desc" style="margin:6px 0 0">放行方式：飞牛「系统设置 → 防火墙」加自定义规则，或 SSH 执行 <code>iptables -I INPUT -p tcp --dport 9443 -j ACCEPT</code>（其余端口同理）；OpenWrt / iStoreOS 在 LuCI「网络 → 防火墙 → 通信规则」放行对应 TCP/UDP 端口。改了控制端口或端口池范围，记得同步改规则。</p>
         </div>
       </div>
     </div>
