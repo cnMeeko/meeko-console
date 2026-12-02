@@ -213,6 +213,23 @@
               "size": 49951614
             }
           }
+        },
+        "0.3.31": {
+          "changelog": "「自动转发」浏览器访问 http://本机:控制端口/目标IP:端口 时不再只返回一段 JSON，而是 302 直接跳转到隧道地址并打开目标页面，不用再手动复制 proxy_url。\n脚本 / curl（Accept 不含 text/html）仍返回原来的 JSON；浏览器想拿 JSON 加 ?json=1。",
+          "updated_at": "2026-12-02T11:51:43+08:00",
+          "os_min_version": "0.9.0",
+          "packages": {
+            "x86": {
+              "download_url": "https://github.com/cnMeeko/meeko-console/releases/download/v0.3.31/meeko-console-client_0.3.31_x86.fpk",
+              "sha256": "b4880be5aa638a7c0ac7c7893c4d05b33022b3ed9e5d896301abbc6ef4a12e57",
+              "size": 53497806
+            },
+            "arm": {
+              "download_url": "https://github.com/cnMeeko/meeko-console/releases/download/v0.3.31/meeko-console-client_0.3.31_arm.fpk",
+              "sha256": "52482f2e49a95529d6740a5e05cebd3807f6306089d5d24eb21ba30aa26ff473",
+              "size": 49951894
+            }
+          }
         }
       }
     }

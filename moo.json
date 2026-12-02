@@ -6,7 +6,7 @@
     "distributor": "cnMeeko",
     "generated_by": "fnos-fpk workflow (gen-source-index.py)",
     "description": "Meeko 面板的飞牛原生安装包源（x86 / arm），由 GitHub Action 自动构建与更新。",
-    "updated_at": "2026-12-02T11:36:25+08:00"
+    "updated_at": "2026-12-02T11:51:43+08:00"
   },
   "apps": {
     "meeko-console-client": {
@@ -219,6 +219,25 @@
               "size_mb": 47.64
             }
           }
+        },
+        "0.3.31": {
+          "updated_at": "2026-12-02T11:51:43+08:00",
+          "changelog": "「自动转发」浏览器访问 http://本机:控制端口/目标IP:端口 时不再只返回一段 JSON，而是 302 直接跳转到隧道地址并打开目标页面，不用再手动复制 proxy_url。\n脚本 / curl（Accept 不含 text/html）仍返回原来的 JSON；浏览器想拿 JSON 加 ?json=1。",
+          "os_min_version": "0.9.0",
+          "packages": {
+            "x86": {
+              "download_url": "https://github.com/cnMeeko/meeko-console/releases/download/v0.3.31/meeko-console-client_0.3.31_x86.fpk",
+              "sha256": "b4880be5aa638a7c0ac7c7893c4d05b33022b3ed9e5d896301abbc6ef4a12e57",
+              "size": 53497806,
+              "size_mb": 51.02
+            },
+            "arm": {
+              "download_url": "https://github.com/cnMeeko/meeko-console/releases/download/v0.3.31/meeko-console-client_0.3.31_arm.fpk",
+              "sha256": "52482f2e49a95529d6740a5e05cebd3807f6306089d5d24eb21ba30aa26ff473",
+              "size": 49951894,
+              "size_mb": 47.64
+            }
+          }
         }
       },
       "display_name": "Meeko 面板",
@@ -240,11 +259,11 @@
       "preview_urls": [],
       "download_count": 0,
       "first_release_at": "2026-12-01T22:29:48+08:00",
-      "updated_at": "2026-12-02T11:36:25+08:00",
-      "version": "0.3.30",
-      "download_url": "https://github.com/cnMeeko/meeko-console/releases/download/v0.3.30/meeko-console-client_0.3.30_x86.fpk",
-      "sha256": "b3ef92e02ad488382083df267d5d76b03594bf29826a7c39019972272fea7fd4",
-      "size": 53497613,
+      "updated_at": "2026-12-02T11:51:43+08:00",
+      "version": "0.3.31",
+      "download_url": "https://github.com/cnMeeko/meeko-console/releases/download/v0.3.31/meeko-console-client_0.3.31_x86.fpk",
+      "sha256": "b4880be5aa638a7c0ac7c7893c4d05b33022b3ed9e5d896301abbc6ef4a12e57",
+      "size": 53497806,
       "size_mb": 51.02,
       "service_port": "9443"
     }
