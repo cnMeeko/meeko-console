@@ -434,6 +434,23 @@
               "size": 49957363
             }
           }
+        },
+        "0.3.46": {
+          "changelog": "仓库历史版本清理后，以本版本作为各端唯一最新发布\n# 更新日志\n版本号以仓库根目录的 [VERSION](./VERSION) 为准，镜像标签由 CI 自动按该版本生成。",
+          "updated_at": "2026-12-03T08:35:56+08:00",
+          "os_min_version": "0.9.0",
+          "packages": {
+            "x86": {
+              "download_url": "https://github.com/cnMeeko/meeko-console/releases/download/v0.3.46/meeko-console-client_0.3.46_FNOSx86.fpk",
+              "sha256": "2fbb50967a0e95bc55f514c139829d5db0d88e6e90a0b3ee4ce9032bff51679c",
+              "size": 53502942
+            },
+            "arm": {
+              "download_url": "https://github.com/cnMeeko/meeko-console/releases/download/v0.3.46/meeko-console-client_0.3.46_FNOSarm.fpk",
+              "sha256": "c067b4151016a771a5e6277c030713a3475381f25b5eea6baa347fa596e63429",
+              "size": 49957306
+            }
+          }
         }
       }
     }
