@@ -1,0 +1,35 @@
+name: cleanup-runs
+on:
+  push:
+    paths:
+      - '.github/workflows/cleanup-runs.yml'
+permissions:
+  actions: write
+  contents: write
+jobs:
+  clean:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Delete all workflow runs except this one
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          SELF: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          curl -s -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/$REPO/actions/runs?per_page=100" > runs.json
+          ids=$(python3 -c "import json;print('\n'.join(str(r['id']) for r in json.load(open('runs.json'))['workflow_runs']))")
+          for id in $ids; do
+            if [ "$id" != "$SELF" ]; then
+              code=$(curl -s -o /dev/null -w "%{http_code}" -X DELETE -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/$REPO/actions/runs/$id")
+              echo "run $id -> $code"
+            fi
+          done
+      - name: Delete this run
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          SELF: ${{ github.run_id }}
+        run: |
+          curl -s -o /dev/null -w "self %{http_code}\n" -X DELETE -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/$REPO/actions/runs/$SELF" || true
