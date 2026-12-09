@@ -18,7 +18,9 @@ public class Profiles {
     public static final String KEY_LAST_FORWARD = "last_forward";
 
     public static final int DEFAULT_CTRL_PORT = 8666;
-    private static final int BASE_SOCKS = 1080;
+    // 基准端口必须 >= 1024：安卓普通应用绑不了特权端口，原来从 1080 起会被系统直接拒绝，
+    // 结果内核的 SOCKS5 根本没起来，转发统统失败。
+    private static final int BASE_SOCKS = 10800;
     private static final int BASE_RPC = 15888;
 
     /** 手动转发规则："本地端口|目标主机|目标端口"，固定不释放 */

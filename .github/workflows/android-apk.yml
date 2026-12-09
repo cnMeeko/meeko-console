@@ -1,0 +1,140 @@
+name: 构建 Android APK
+
+# 只打安卓 APK（飞牛 / Docker / OpenWrt / 服务器版本各自有独立工作流，互不影响）。
+# 推 android-v* 标签时自动构建并发布到 Release；也可以手动触发，只构建不发布。
+
+on:
+  push:
+    tags: ["android-v*"]
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: "发布用的 tag（如 android-v1.9.2），留空只构建不发版"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+jobs:
+  apk:
+    name: 构建 APK
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 读取版本号
+        id: ver
+        run: |
+          set -euo pipefail
+          V=$(sed -n 's/.*android:versionName="\([^"]*\)".*/\1/p' android/AndroidManifest.xml)
+          C=$(sed -n 's/.*android:versionCode="\([^"]*\)".*/\1/p' android/AndroidManifest.xml)
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+          echo "code=$C" >> "$GITHUB_OUTPUT"
+          echo "APK 版本 $V (versionCode $C)"
+
+      - name: 校验 tag 与版本号一致
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          set -euo pipefail
+          TAG="${{ github.ref_name }}"
+          [ "$TAG" = "android-v${{ steps.ver.outputs.version }}" ] || {
+            echo "tag $TAG 与 AndroidManifest 里的 ${{ steps.ver.outputs.version }} 不一致"; exit 1; }
+
+      - name: 安装 JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: 安装 Android SDK（platform 34 + build-tools 34.0.0）
+        uses: android-actions/setup-android@v3
+
+      - name: 安装构建组件
+        run: |
+          set -euo pipefail
+          sdkmanager --install "platforms;android-34" "build-tools;34.0.0" >/dev/null
+          ls "$ANDROID_SDK_ROOT/build-tools/34.0.0" | head
+
+      - name: 构建 APK
+        working-directory: android
+        env:
+          SDK: ${{ env.ANDROID_SDK_ROOT }}
+        run: |
+          set -euo pipefail
+          chmod +x build.sh
+          ./build.sh
+          ls -lh dist
+
+      - name: 逻辑自测（状态判定 + 初始节点解析）
+        working-directory: android
+        env:
+          SDK: ${{ env.ANDROID_SDK_ROOT }}
+        run: |
+          set -euo pipefail
+          chmod +x test/run.sh
+          ./test/run.sh
+
+      - name: 生成校验文件
+        id: sums
+        working-directory: android
+        run: |
+          set -euo pipefail
+          cd dist
+          sha256sum *.apk > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+          echo "apk=$(ls *.apk)" >> "$GITHUB_OUTPUT"
+
+      # 打包后自检：清单里的包名/版本、signature、dex 与 so 是否都在
+      - name: 自检 APK
+        working-directory: android
+        run: |
+          set -euo pipefail
+          APK="dist/${{ steps.sums.outputs.apk }}"
+          BT="$ANDROID_SDK_ROOT/build-tools/34.0.0"
+          "$BT/aapt2" dump badging "$APK" | head -3
+          "$BT/aapt2" dump badging "$APK" | grep -q "package: name='com.meeko.etproxy' versionCode='${{ steps.ver.outputs.code }}'"
+          "$BT/aapt2" dump badging "$APK" | grep -q "versionName='${{ steps.ver.outputs.version }}'"
+          "$BT/apksigner" verify --print-certs "$APK" | head -5
+          unzip -l "$APK" | grep -q "classes.dex"
+          unzip -l "$APK" | grep -q "lib/arm64-v8a/libeasytiercore.so"
+          unzip -l "$APK" | grep -q "lib/armeabi-v7a/libeasytiercore.so"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: meeko-etproxy-${{ steps.ver.outputs.version }}
+          path: |
+            android/dist/*.apk
+            android/dist/SHA256SUMS.txt
+          retention-days: 14
+
+  release:
+    name: 发布到 Release
+    needs: apk
+    runs-on: ubuntu-24.04
+    if: startsWith(github.ref, 'refs/tags/') || (github.event_name == 'workflow_dispatch' && inputs.publish != '')
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: meeko-etproxy-*
+          merge-multiple: true
+          path: dist
+
+      - name: 发布
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          V=$(sed -n 's/.*android:versionName="\([^"]*\)".*/\1/p' android/AndroidManifest.xml)
+          TAG="${{ github.ref_type == 'tag' && github.ref_name || inputs.publish }}"
+          [ "$TAG" = "android-v$V" ] || { echo "tag $TAG 与版本 $V 不一致"; exit 1; }
+          ls -lh dist
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" --title "EasyTier面板 ${V}" \
+              --notes "Android APK ${V}：修连接状态误报（填错节点也显示已连接）、转发端口 1080→10800、连不上自愈。" || true
+          fi
+          gh release view "$TAG" >/dev/null 2>&1 || sleep 10
+          gh release upload "$TAG" dist/*.apk dist/SHA256SUMS.txt --clobber
+          gh release view "$TAG" --json assets --jq '.assets[] | .name'

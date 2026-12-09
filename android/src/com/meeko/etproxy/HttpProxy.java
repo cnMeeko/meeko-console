@@ -367,17 +367,23 @@ public class HttpProxy {
     public Socket connect(String host, int port) throws IOException {
         if (socksPorts.length == 0) return direct(host, port);
         IOException last = null;
-        // 组网刚连上时内核的路由表还没收敛，code=6/3/4 多见，先等一秒再重试
-        for (int attempt = 0; attempt < 3; attempt++) {
+        // 组网刚连上时内核的路由表还没收敛，code=6/3/4 多见，先等一秒再重试一次
+        for (int attempt = 0; attempt < 2; attempt++) {
             for (int sp : socksPorts) {
                 if (sp <= 0) continue;
                 try {
-                    return socksConnect(sp, host, port);
+                    Socket s = socksConnect(sp, host, port);
+                    log.log("经 SOCKS5 " + sp + " 连上 " + host + ":" + port);
+                    return s;
                 } catch (IOException e) {
                     last = e;
+                    // 对端明确拒绝（端口没开）换别的网络组也一样，直接报错，别让浏览器干等
+                    if (e.getMessage() != null && e.getMessage().contains("code=5")) {
+                        throw new IOException("目标 " + host + ":" + port + " 拒绝连接（该端口没开）", e);
+                    }
                 }
             }
-            if (attempt < 2 && last != null && isRouteNotReady(last.getMessage())) {
+            if (attempt == 0 && last != null && isRouteNotReady(last.getMessage())) {
                 try {
                     Thread.sleep(1000);
                 } catch (InterruptedException ignored) {

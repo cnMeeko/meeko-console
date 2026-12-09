@@ -39,7 +39,8 @@ public class Profile {
     public boolean enabled = true;
 
     /** 本机 SOCKS5 端口与 RPC 端口，由 App 自动分配，保证多实例不冲突 */
-    public int socksPort = 1080;
+    // Android 普通应用绑定不了 1024 以下的端口（1080 会被系统拒绝），所以基准端口放到 10800
+    public int socksPort = 10800;
     public int rpcPort = 15888;
 
     public Profile() {
@@ -80,33 +81,41 @@ public class Profile {
         return networkName != null && !networkName.trim().isEmpty();
     }
 
+    /** 初始节点解析结果：peers 是能交给内核的地址，errors 是逐个问题的中文说明 */
+    public static class PeerParse {
+        public final List<String> peers = new ArrayList<>();
+        public final List<String> errors = new ArrayList<>();
+    }
+
+    private static final List<String> PEER_SCHEMES =
+            java.util.Arrays.asList("tcp", "udp", "ws", "wss", "quic", "wg");
+
     /**
-     * 初始节点解析，容忍常见手写格式：
-     * bm35.cn / bm35.cn:11010 / tcp://bm35.cn / tcp://bm35.cn:11010 / "bm35.cn 11010" / "bm35.cn,tcp://:11010"
-     * 没写端口默认 11010；纯端口或 ":端口" 会补到上一个主机上，避免生成 tcp://:11010 这种空主机。
+     * 严格解析初始节点，容忍常见手写格式，但不再把明显写错的东西丢给内核：
+     * bm35.cn / bm35.cn:11010 / tcp://bm35.cn:11010 / udp://1.2.3.4:11010 / "bm35.cn 11010"。
+     * 写错（协议不支持、主机名乱填、端口越界）会进 errors，界面直接告诉用户哪一段不对，
+     * 而不是让内核默默连不上、界面还显示「已连接」。
      */
-    public List<String> peerList() {
-        List<String> out = new ArrayList<>();
-        if (peers == null) return out;
-        String norm = peers.replace('，', ',').replace('；', ',').replace(';', ',');
-        String[] tokens = norm.split("[,|\\s]+");
-        String lastHost = null;
-        for (String rawToken : tokens) {
+    public static PeerParse parsePeers(String raw) {
+        PeerParse res = new PeerParse();
+        if (raw == null) return res;
+        String norm = raw.replace('，', ',').replace('；', ',').replace(';', ',')
+                .replace('；', ',').replace('\n', ',').replace('\r', ',').replace('\t', ',')
+                .replace('、', ',').replace(' ', ',');
+        for (String rawToken : norm.split(",")) {
             String token = rawToken.trim();
             if (token.isEmpty()) continue;
 
-            // 纯端口：贴到上一个主机上
+            // 纯端口：贴到上一个主机上，例如 "bm35.cn 11010"
             if (token.matches("[0-9]{1,5}")) {
-                if (lastHost != null) {
-                    out.set(out.size() - 1, withPort(out.get(out.size() - 1), token));
-                }
+                if (res.peers.isEmpty()) res.errors.add("「" + token + "」只有端口没有主机，例如 bm35.cn:11010");
+                else res.peers.set(res.peers.size() - 1, withPort(res.peers.get(res.peers.size() - 1), token));
                 continue;
             }
-            // ":端口" 这种，贴到上一个主机上
+            // ":端口" 这种，也贴到上一个主机上
             if (token.matches(":[0-9]{1,5}")) {
-                if (lastHost != null) {
-                    out.set(out.size() - 1, withPort(out.get(out.size() - 1), token.substring(1)));
-                }
+                if (res.peers.isEmpty()) res.errors.add("「" + token + "」只有端口没有主机，例如 bm35.cn:11010");
+                else res.peers.set(res.peers.size() - 1, withPort(res.peers.get(res.peers.size() - 1), token.substring(1)));
                 continue;
             }
 
@@ -114,43 +123,105 @@ public class Profile {
             String body = token;
             int idx = token.indexOf("://");
             if (idx > 0) {
-                scheme = token.substring(0, idx).toLowerCase();
-                if (!scheme.equals("tcp") && !scheme.equals("udp") && !scheme.equals("ws")
-                        && !scheme.equals("wss") && !scheme.equals("quic") && !scheme.equals("wg")) {
-                    scheme = "tcp";
-                    body = token;
+                scheme = token.substring(0, idx).toLowerCase(java.util.Locale.ROOT);
+                body = token.substring(idx + 3).trim();
+                if (!PEER_SCHEMES.contains(scheme)) {
+                    res.errors.add("「" + token + "」协议 " + scheme + " 不支持，只能写 tcp:// udp:// ws:// wss:// quic:// wg://");
+                    continue;
+                }
+            } else if (token.contains("://")) {
+                res.errors.add("「" + token + "」地址格式不对，例如 bm35.cn:11010");
+                continue;
+            }
+            if (body.isEmpty()) {
+                res.errors.add("「" + token + "」缺少主机名，例如 bm35.cn:11010");
+                continue;
+            }
+
+            String authority = body;
+            String path = "";
+            int slash = body.indexOf('/');
+            if (slash >= 0) {
+                authority = body.substring(0, slash);
+                path = body.substring(slash);
+            }
+
+            String host;
+            String portStr;
+            if (authority.startsWith("[")) {                 // [IPv6]:端口
+                int end = authority.indexOf(']');
+                if (end < 0) {
+                    res.errors.add("「" + token + "」IPv6 要写成 [地址]:端口");
+                    continue;
+                }
+                host = authority.substring(1, end);
+                String rest = authority.substring(end + 1);
+                portStr = rest.startsWith(":") ? rest.substring(1) : "";
+            } else {
+                int c = authority.lastIndexOf(':');
+                if (c >= 0) {
+                    host = authority.substring(0, c);
+                    portStr = authority.substring(c + 1);
                 } else {
-                    body = token.substring(idx + 3);
+                    host = authority;
+                    portStr = "";
                 }
             }
-            body = body.trim();
-            if (body.isEmpty()) continue;
-            if (body.startsWith(":")) {
-                // tcp://:11010 这种，前面主机为空，只能丢弃
+            host = host.trim();
+            if (host.isEmpty()) {
+                res.errors.add("「" + token + "」缺少主机名，例如 bm35.cn:11010");
                 continue;
             }
-            boolean webSocket = scheme.equals("ws") || scheme.equals("wss");
-            if (webSocket) {
-                // ws/wss 走标准端口与路径，别乱补 11010
-                String full0 = scheme + "://" + body;
-                out.add(full0);
-                lastHost = full0;
+            if (!isValidHost(host)) {
+                res.errors.add("「" + token + "」主机名不对，只能包含字母、数字、点、下划线和横线");
                 continue;
             }
-            int slash = body.indexOf('/');
-            String authority = slash > 0 ? body.substring(0, slash) : body;
-            String tail = slash > 0 ? body.substring(slash) : "";
-            if (!authority.contains(":")) authority = authority + ":11010";
-            String full = scheme + "://" + authority + tail;
-            out.add(full);
-            lastHost = full;
+            int port;
+            if (portStr.isEmpty()) {
+                if ("ws".equals(scheme) || "wss".equals(scheme)) {
+                    res.errors.add("「" + token + "」ws/wss 要带端口，例如 ws://bm35.cn:11011");
+                    continue;
+                }
+                port = 11010;
+            } else {
+                try {
+                    port = Integer.parseInt(portStr);
+                } catch (NumberFormatException e) {
+                    res.errors.add("「" + token + "」端口 " + portStr + " 不是数字");
+                    continue;
+                }
+                if (port < 1 || port > 65535) {
+                    res.errors.add("「" + token + "」端口要在 1-65535 之间");
+                    continue;
+                }
+            }
+            res.peers.add(scheme + "://" + (host.contains(":") ? "[" + host + "]" : host)
+                    + ":" + port + path);
         }
-        return out;
+        return res;
+    }
+
+    /** 主机名 / IPv4 / IPv6 的合法字符检查 */
+    private static boolean isValidHost(String host) {
+        if (host.indexOf(' ') >= 0 || host.indexOf('/') >= 0 || host.indexOf('\\') >= 0) return false;
+        if (host.contains(":")) return host.matches("[0-9A-Fa-f:.]+");
+        return host.matches("[A-Za-z0-9_]([A-Za-z0-9._-]*[A-Za-z0-9_])?");
+    }
+
+    /** 初始节点：只返回能用的地址；写错的那几段见 parsePeers().errors */
+    public List<String> peerList() {
+        return parsePeers(peers).peers;
+    }
+
+    /** 初始节点里第一段写错的说明，全部正确时返回 null */
+    public String peerProblem() {
+        PeerParse res = parsePeers(peers);
+        return res.errors.isEmpty() ? null : res.errors.get(0);
     }
 
     private static String withPort(String full, String port) {
-        int i = full.lastIndexOf(':');
         int slash = full.indexOf("://");
+        int i = full.lastIndexOf(':');
         if (i > slash + 2 && full.indexOf(']') < 0) return full.substring(0, i) + ":" + port;
         if (full.endsWith("]")) return full + ":" + port;
         return full + ":" + port;
@@ -219,7 +290,7 @@ public class Profile {
         p.disableEncryption = o.optBoolean("disableEncryption", false);
         p.p2pOnly = o.optBoolean("p2pOnly", false);
         p.enabled = o.optBoolean("enabled", true);
-        p.socksPort = o.optInt("socksPort", 1080);
+        p.socksPort = o.optInt("socksPort", 10800);
         p.rpcPort = o.optInt("rpcPort", 15888);
         return p;
     }

@@ -1,11 +1,15 @@
 #!/usr/bin/env bash
 # 无 Gradle 构建：aapt2 + javac + d8 + zipalign + apksigner
 set -euo pipefail
-SDK=${SDK:-/opt/android-sdk}
+# CI 里用 ANDROID_SDK_ROOT，本地默认 /opt/android-sdk
+SDK=${SDK:-${ANDROID_SDK_ROOT:-/opt/android-sdk}}
 JAVA_HOME=${JAVA_HOME:-/usr/lib/jvm/java-17-openjdk-amd64}
 BT="$SDK/build-tools/34.0.0"
 AJAR="$SDK/platforms/android-34/android.jar"
 export PATH="$JAVA_HOME/bin:$PATH"
+
+[ -x "$BT/aapt2" ] || { echo "缺少 build-tools 34.0.0：$BT"; exit 1; }
+[ -f "$AJAR" ] || { echo "缺少 android-34 平台：$AJAR"; exit 1; }
 
 VERSION=$(sed -n 's/.*android:versionName="\([^"]*\)".*/\1/p' AndroidManifest.xml)
 OUT="dist/meeko-etproxy_${VERSION}.apk"
@@ -18,7 +22,7 @@ mkdir -p build/classes build/gen build/dex build/stage dist
   --manifest AndroidManifest.xml -R build/res.zip \
   --java build/gen --auto-add-overlay
 
-javac -source 11 -target 11 -encoding UTF-8 -classpath "$AJAR" \
+javac -nowarn -source 11 -target 11 -encoding UTF-8 -classpath "$AJAR" \
   -d build/classes $(find src build/gen -name '*.java')
 
 "$BT/d8" --release --min-api 21 --lib "$AJAR" --output build/dex \
@@ -38,6 +42,7 @@ cp build/dex/classes.dex build/stage/classes.dex
 "$BT/zipalign" -f -p 4 build/unsigned.apk build/aligned.apk
 
 if [ ! -f meeko.keystore ]; then
+  echo "警告：没找到 meeko.keystore，会临时生成一个——用它签的包和设备上已装版本签名不一致，覆盖升级会失败" >&2
   keytool -genkeypair -v -keystore meeko.keystore -storepass meeko123 -keypass meeko123 \
     -alias meeko -keyalg RSA -keysize 2048 -validity 10000 \
     -dname "CN=Meeko, OU=Meeko, O=Meeko, L=Zhangzhou, S=Fujian, C=CN" >/dev/null 2>&1
@@ -48,4 +53,5 @@ fi
   --out "$OUT" build/aligned.apk
 
 "$BT/apksigner" verify --print-certs "$OUT" | head -3
+sha256sum "$OUT" | tee "$OUT.sha256"
 ls -lh "$OUT"

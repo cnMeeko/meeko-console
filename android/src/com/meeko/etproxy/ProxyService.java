@@ -66,10 +66,18 @@ public class ProxyService extends Service {
         public String name = "";
         public String virtualIp = "";
         public int peers = -1;
+        /** 进程在跑（不代表已经入网，别再拿来显示「已连接」） */
         public boolean alive = false;
+        /** 真正跟节点拉上了：peers>0 或已经分到虚拟 IP */
+        public boolean online = false;
+        /** stopped / starting / waiting / online / error */
+        public String phase = "stopped";
+        /** 本地 SOCKS5 是否已经监听 */
+        public boolean socksReady = false;
         public int restarts = 0;
         public int rpcPort = 0;
         public String lastError = "";
+        public long startedAt = 0;
     }
 
     /** 节点信息（来自内置 easytier-cli，和网页端看到的一样） */
@@ -96,6 +104,7 @@ public class ProxyService extends Service {
         boolean portWarned;
         boolean triedUdp;
         boolean dhcpWarned;
+        boolean hungWarned;
     }
 
     public static boolean isRunning() {
@@ -140,6 +149,28 @@ public class ProxyService extends Service {
             for (NetState s : NET_STATES) out.add(s);
             return out;
         }
+    }
+
+    /** 有几组真的入网了（不是「进程在跑」） */
+    public static int onlineCount() {
+        int n = 0;
+        synchronized (LOCK) {
+            for (NetState s : NET_STATES) if (s.online) n++;
+        }
+        return n;
+    }
+
+    /** 至少一组真的入网了 */
+    public static boolean anyOnline() {
+        return onlineCount() > 0;
+    }
+
+    /** 是否有内核进程在跑 */
+    public static boolean anyAlive() {
+        synchronized (LOCK) {
+            for (NetState s : NET_STATES) if (s.alive) return true;
+        }
+        return false;
     }
 
     static void addLog(String line) {
@@ -267,12 +298,11 @@ public class ProxyService extends Service {
         }
     }
 
-    /**
-     * 安卓上没有 /etc/resolv.conf，内核自带的域名解析经常 "resolve timeout"，
-     * 这里先用系统 DNS 把节点域名解析成 IP，再交给内核。
-     */
-    /** Java 侧先试一次 TCP 连接，区分「手机网络到节点不通」还是「内核问题」 */
-    private void probePeers(Profile p, List<String> peers) {
+    /** Java 侧先试一次 TCP 连接，区分「手机网络到节点不通」还是「内核问题」；全部不通时把原因写进状态 */
+    private boolean probePeers(Profile p, List<String> peers, NetState st) {
+        if (peers.isEmpty()) return false;
+        boolean anyOk = false;
+        String lastFail = "";
         for (String u : peers) {
             String uri = u;
             int i = uri.indexOf("://");
@@ -292,9 +322,11 @@ public class ProxyService extends Service {
             java.net.Socket sock = new java.net.Socket();
             try {
                 sock.connect(new java.net.InetSocketAddress(host, port), 3000);
+                anyOk = true;
                 log("[" + p.title() + "] 节点可达性 " + host + ":" + port + " OK（"
                         + (System.currentTimeMillis() - t0) + "ms）");
             } catch (Exception e) {
+                lastFail = host + ":" + port + " " + e.getClass().getSimpleName();
                 log("[" + p.title() + "] 节点可达性 " + host + ":" + port + " 失败（"
                         + e.getClass().getSimpleName() + "），若一直是失败，说明当前网络到该节点被拦，"
                         + "需要用 UDP / ws / wss 或换节点");
@@ -305,8 +337,16 @@ public class ProxyService extends Service {
                 }
             }
         }
+        if (!anyOk && st != null && !lastFail.isEmpty()) {
+            st.lastError = "节点地址连不上（" + lastFail + "），检查是否写错或被网络拦截";
+        }
+        return anyOk;
     }
 
+    /**
+     * 安卓上没有 /etc/resolv.conf，内核自带的域名解析经常 "resolve timeout"，
+     * 这里先用系统 DNS 把节点域名解析成 IP，再交给内核。
+     */
     String resolvePeer(String uri) {
         try {
             int i = uri.indexOf("://");
@@ -398,9 +438,11 @@ public class ProxyService extends Service {
         sb.append("保活: ").append(Profiles.keepAlive(c)).append(" 自启: ").append(Profiles.autoStart(c)).append("\n");
         List<NetState> st = states();
         for (NetState s : st) {
-            sb.append("- ").append(s.name).append(" 在线=").append(s.alive)
+            sb.append("- ").append(s.name).append(" 入网=").append(s.online)
+                    .append(" 内核在跑=").append(s.alive)
                     .append(" 虚拟IP=").append(s.virtualIp.isEmpty() ? "无" : s.virtualIp)
-                    .append(" 节点=").append(s.peers).append(" 重连=").append(s.restarts);
+                    .append(" 节点=").append(s.peers).append(" 重连=").append(s.restarts)
+                    .append(" 阶段=").append(s.phase);
             if (!s.lastError.isEmpty()) sb.append(" 错误=").append(s.lastError);
             sb.append("\n");
         }
@@ -499,12 +541,14 @@ public class ProxyService extends Service {
             int guard = 0;
             while (!portFree(p.socksPort) && guard++ < 20) {
                 p.socksPort++;
-                if (p.socksPort > 65535) p.socksPort = 1080;
+                if (p.socksPort > 65535) p.socksPort = 10800;
             }
             NetState st = new NetState();
             st.id = p.id;
             st.rpcPort = p.rpcPort;
             st.name = p.title();
+            st.phase = LinkState.STARTING;
+            st.startedAt = System.currentTimeMillis();
             synchronized (LOCK) {
                 NET_STATES.add(st);
             }
@@ -523,6 +567,7 @@ public class ProxyService extends Service {
         rebuildStatus();
         acquireLocks();
         startWatchdog();
+        startPeerPoller();
         notifyStatus(statusText);
         KeepAliveJob.schedule(this);
         KeepAliveReceiver.schedule(this);
@@ -540,9 +585,17 @@ public class ProxyService extends Service {
         ctrlPort = Profiles.ctrlPort(this);
         if (ctrlPort <= 0 || ctrlPort > 65535) ctrlPort = Profiles.DEFAULT_CTRL_PORT;
         List<Integer> ports = new ArrayList<>();
+        List<Integer> backup = new ArrayList<>();
         synchronized (LOCK) {
-            for (Session s : SESSIONS) ports.add(s.profile.socksPort);
+            for (Session s : SESSIONS) {
+                NetState st = null;
+                for (NetState n : NET_STATES) if (n.id == s.profile.id) st = n;
+                // 真正入网的组排前面：先走通的那条路，避免先卡在没连上的组上（每次 5 秒超时）
+                if (st != null && st.online) ports.add(s.profile.socksPort);
+                else backup.add(s.profile.socksPort);
+            }
         }
+        ports.addAll(backup);
         if (ports.isEmpty()) {
             log("转发启动失败：还没有运行的 EasyTier 内核");
             return;
@@ -556,9 +609,9 @@ public class ProxyService extends Service {
             Profiles.setLastForward(this, true);
             log("转发已启动: http://" + lanIp + ":" + ctrlPort + "/目标IP:端口");
             startFixedForwards();
-            int online = 0;
-            for (NetState st : states()) if (st.alive) online++;
-            if (online == 0) log("提示：当前 0 组在线，访问目标会报路由不通，等组网连上后自动可用");
+            int online = onlineCount();
+            if (online == 0) log("注意：当前 0 组入网，访问目标会报「路由不通」，等组网连上后自动可用");
+            else log("当前 " + online + " 组已入网，转发可用");
             rebuildStatus();
         } catch (Exception e) {
             proxy = null;
@@ -612,16 +665,19 @@ public class ProxyService extends Service {
             cmd.add(p.secret.trim());
         }
         List<String> peers = p.peerList();
+        String peerProblem = p.peerProblem();
+        if (peerProblem != null) {
+            log("[" + p.title() + "] 初始节点写错了，这一段被忽略：" + peerProblem);
+            if (st != null) st.lastError = peerProblem;
+        }
         if (peers.isEmpty() && p.peers != null && !p.peers.trim().isEmpty()) {
-            log("[" + p.title() + "] 初始节点格式有误，已跳过：" + p.peers
-                    + "（正确写法 bm35.cn:11010 或 tcp://bm35.cn:11010）");
+            log("[" + p.title() + "] 初始节点里没有能用的地址，本组只能等别人来连");
         } else if (peers.isEmpty()) {
             log("[" + p.title() + "] 没有填初始节点，只能等别人来连；连不上时先补一个可达的 节点:11010");
         }
         if (!peers.isEmpty()) {
             for (int i = 0; i < peers.size(); i++) peers.set(i, resolvePeer(peers.get(i)));
-            if (!s.triedUdp) probePeers(p, peers);
-            else {
+            if (s.triedUdp) {
                 for (int i = 0; i < peers.size(); i++) {
                     String u = peers.get(i);
                     if (u.startsWith("tcp://")) peers.set(i, "udp://" + u.substring(6));
@@ -709,11 +765,28 @@ public class ProxyService extends Service {
             s.process = pb.start();
             s.lastStart = System.currentTimeMillis();
             s.portWarned = false;
+            s.hungWarned = false;
+            // 进程起来 != 已经入网。这里只记「进程在跑」，online/peers 由日志与 easytier-cli 决定
             st.alive = true;
+            st.online = false;
+            st.phase = LinkState.STARTING;
+            st.startedAt = System.currentTimeMillis();
+            st.socksReady = false;
             pipe(s, st);
+            final List<String> probeList = new ArrayList<>(peers);
+            if (!probeList.isEmpty() && !s.triedUdp) {
+                new Thread(() -> {
+                    try {
+                        probePeers(p, probeList, st);
+                    } catch (Exception ignored) {
+                    }
+                }, "et-probe-" + p.id).start();
+            }
         } catch (Exception e) {
             log("[" + p.title() + "] 内核启动失败: " + e);
             st.alive = false;
+            st.online = false;
+            st.phase = LinkState.ERROR;
             st.lastError = String.valueOf(e.getMessage());
         }
     }
@@ -741,6 +814,9 @@ public class ProxyService extends Service {
             }
             if (running) {
                 st.alive = false;
+                st.online = false;
+                st.socksReady = false;
+                st.phase = LinkState.STOPPED;
                 log("[" + p.title() + "] 内核退出（看门狗会自动重连）");
                 rebuildStatus();
             }
@@ -780,12 +856,11 @@ public class ProxyService extends Service {
             String binPath = new File(getApplicationInfo().nativeLibraryDir, "libeasytiercore.so").getAbsolutePath();
             while (running) {
                 try {
-                    Thread.sleep(3000);
+                    Thread.sleep(2000);
                 } catch (InterruptedException e) {
                     return;
                 }
                 if (!running) return;
-                if (!Profiles.keepAlive(ProxyService.this)) continue;
                 List<Session> snapshot;
                 synchronized (LOCK) {
                     snapshot = new ArrayList<>(SESSIONS);
@@ -794,12 +869,50 @@ public class ProxyService extends Service {
                 for (Session s : snapshot) {
                     if (!running) return;
                     NetState st = stateOf(s.profile.id);
-                    if (s.process != null && s.process.isAlive()) {
-                        // TCP 入网 20s 还没有 peer：换成 udp:// 再试一次（很多移动网络封 TCP 出站）
-                        if (!s.triedUdp && st != null && st.peers <= 0 && now - s.lastStart > 20000
-                                && hasTcpPeer(s.profile)) {
+                    boolean alive = s.process != null && s.process.isAlive();
+                    if (st != null) st.alive = alive;
+                    long life = now - s.lastStart;
+
+                    if (alive) {
+                        boolean socksOk = portOpen(s.profile.socksPort);
+                        if (st != null) st.socksReady = socksOk;
+                        if (!s.portWarned && life > 6000 && !socksOk) {
+                            s.portWarned = true;
+                            log("[" + s.profile.title() + "] 进程在跑但本地 SOCKS5 " + s.profile.socksPort
+                                    + " 没监听，内核可能没起来（看上面几行日志）");
+                        }
+                        // 进程活着但十几秒都不监听：内核卡住了，直接重启，别让界面一直假装正常
+                        if (!socksOk && life > 20000) {
+                            if (!s.hungWarned) {
+                                s.hungWarned = true;
+                                log("[" + s.profile.title() + "] 内核 20 秒没监听 SOCKS5，判定卡死，重启它");
+                            }
+                            try {
+                                s.process.destroy();
+                            } catch (Exception ignored) {
+                            }
+                            s.nextAttempt = now + 1000;
+                            continue;
+                        }
+
+                        boolean online = st != null && (st.peers > 0 || !st.virtualIp.isEmpty());
+                        if (st != null) {
+                            st.online = online;
+                            if (online) {
+                                st.phase = LinkState.ONLINE;
+                                st.restarts = 0;
+                                s.restarts = 0;
+                                s.triedUdp = false;
+                                if (st.lastError.startsWith("节点地址连不上")) st.lastError = "";
+                            } else if (!LinkState.ERROR.equals(st.phase)) {
+                                st.phase = LinkState.phase(true, false, life);
+                            }
+                        }
+
+                        // TCP 入网 18s 还没有 peer：换成 udp:// 再试（很多移动网络封 TCP 出站）
+                        if (!s.triedUdp && online == false && life > 18000 && hasTcpPeer(s.profile)) {
                             s.triedUdp = true;
-                            log("[" + s.profile.title() + "] TCP 20s 没连上节点，改用 UDP 入网重试");
+                            log("[" + s.profile.title() + "] TCP 18s 没连上节点，改用 UDP 入网重试");
                             try {
                                 s.process.destroy();
                             } catch (Exception ignored) {
@@ -808,20 +921,32 @@ public class ProxyService extends Service {
                             continue;
                         }
                         if (!s.dhcpWarned && st != null && st.peers > 0 && st.virtualIp.isEmpty()
-                                && now - s.lastStart > 25000) {
+                                && life > 25000) {
                             s.dhcpWarned = true;
                             log("[" + s.profile.title() + "] 已连上 " + st.peers + " 个节点但没分配到虚拟IP，"
                                     + "可在网络组里手动填虚拟IP（如 10.0.0.6/24）再试");
                         }
-                        if (!s.portWarned && now - s.lastStart > 5000
-                                && !portOpen(s.profile.socksPort)) {
-                            s.portWarned = true;
-                            log("[" + s.profile.title() + "] 进程在跑但本地 SOCKS5 " + s.profile.socksPort
-                                    + " 没监听，内核可能没起来（看上面几行日志）");
+                        // 一直连不上：把最可能的原因写进状态，界面直接显示，不用翻日志
+                        if (!online && life > 30000 && st != null && s.restarts >= 3
+                                && st.lastError.isEmpty()) {
+                            st.lastError = s.profile.peerList().isEmpty()
+                                    ? "没有可用的初始节点，只能等别人来连"
+                                    : "节点一直没回应：地址可能写错、被网络拦截，或网络名称/密钥不对";
                         }
                         continue;
                     }
-                    if (st != null) st.alive = false;
+
+                    if (st != null) {
+                        st.alive = false;
+                        st.online = false;
+                        st.socksReady = false;
+                        if (!LinkState.ERROR.equals(st.phase)) st.phase = LinkState.STOPPED;
+                    }
+                    // 只有开了保活才自动重连；关了就给用户一个明确的状态
+                    if (!Profiles.keepAlive(ProxyService.this)) {
+                        if (st != null && st.lastError.isEmpty()) st.lastError = "内核已退出（保活已关闭，不会自动重连）";
+                        continue;
+                    }
                     if (now < s.nextAttempt) continue;
                     s.restarts++;
                     int backoff = (int) Math.min(30, 2 + s.restarts * 3);
@@ -829,14 +954,6 @@ public class ProxyService extends Service {
                     log("[重连] " + s.profile.title() + " 第 " + s.restarts + " 次重启，退避 " + backoff + "s");
                     launch(s, binPath, st != null ? st : new NetState());
                     if (st != null) st.restarts = s.restarts;
-                }
-                if (running && now - lastPeerRefresh > 6000) {
-                    lastPeerRefresh = now;
-                    refreshPeersForAnyOnline();
-                }
-                if (running && now - lastPeerRefresh > 6000) {
-                    lastPeerRefresh = now;
-                    refreshPeersForAnyOnline();
                 }
                 rebuildStatus();
             }
@@ -883,32 +1000,86 @@ public class ProxyService extends Service {
         return p.peers.contains("tcp://") || p.peers.contains("://") == false;
     }
 
-    private long lastPeerRefresh = 0;
+    private Thread peerPoller;
 
-    private void refreshPeersForAnyOnline() {
-        int rpc = 0;
-        synchronized (LOCK) {
-            for (Session s : SESSIONS) {
-                NetState st = null;
-                for (NetState n : NET_STATES) if (n.id == s.profile.id) st = n;
-                if (st != null && st.alive) {
-                    rpc = s.profile.rpcPort;
-                    break;
+    /**
+     * 单独的轮询线程：每隔几秒用内置 easytier-cli 问一次每个内核的真实 peer 列表。
+     * 界面上的「已入网 / 未入网 / 几个节点 / 虚拟 IP」全部以这里的结果为准，
+     * 而不是「进程活着就算连上」。
+     */
+    private void startPeerPoller() {
+        stopPeerPoller();
+        peerPoller = new Thread(() -> {
+            while (running) {
+                List<Session> snapshot;
+                synchronized (LOCK) {
+                    snapshot = new ArrayList<>(SESSIONS);
+                }
+                List<PeerInfo> merged = new ArrayList<>();
+                for (Session s : snapshot) {
+                    if (!running) return;
+                    if (s.process == null || !s.process.isAlive()) continue;
+                    List<PeerInfo> list = readPeers(s.profile.rpcPort);
+                    if (list == null) continue;          // 内核还没准备好，下一轮再问
+                    int remote = 0;
+                    String localIp = "";
+                    for (PeerInfo pi : list) {
+                        if (pi.local) {
+                            if (!pi.ipv4.isEmpty()) localIp = pi.ipv4;
+                        } else {
+                            remote++;
+                        }
+                    }
+                    NetState st = stateOf(s.profile.id);
+                    if (st != null) {
+                        if (!localIp.isEmpty()) st.virtualIp = localIp;
+                        st.peers = remote;
+                        st.socksReady = true;
+                        st.online = remote > 0 || !st.virtualIp.isEmpty();
+                        if (st.online) {
+                            st.phase = LinkState.ONLINE;
+                        } else if (LinkState.ONLINE.equals(st.phase)) {
+                            st.phase = LinkState.WAITING;
+                        }
+                    }
+                    merged.addAll(list);
+                }
+                StringBuilder sig = new StringBuilder();
+                for (PeerInfo pi : merged) {
+                    sig.append(pi.name).append(pi.ipv4).append(pi.cost).append(pi.lat)
+                            .append(pi.loss).append(pi.rx).append(pi.tx).append(pi.nat);
+                }
+                synchronized (LOCK) {
+                    PEERS.clear();
+                    PEERS.addAll(merged);
+                    PEER_SIG = sig.toString();
+                }
+                rebuildStatus();
+                try {
+                    Thread.sleep(4000);
+                } catch (InterruptedException e) {
+                    return;
                 }
             }
-        }
-        if (rpc <= 0) return;
-        refreshPeers(rpc);
+        }, "et-peer-poller");
+        peerPoller.setDaemon(true);
+        peerPoller.start();
+    }
+
+    private void stopPeerPoller() {
+        Thread t = peerPoller;
+        peerPoller = null;
+        if (t != null) t.interrupt();
     }
 
     /** 调内置 easytier-cli 拿 peer 列表（含虚拟IP、主机名、路由、协议、延迟、上下行、丢包、NAT、版本） */
-    private void refreshPeers(int rpcPort) {
+    private List<PeerInfo> readPeers(int rpcPort) {
         java.io.File cli = new java.io.File(getApplicationInfo().nativeLibraryDir, "libeasytiercli.so");
         if (!cli.exists()) {
             synchronized (LOCK) {
                 if (PEER_SIG.isEmpty()) PEER_SIG = "缺少 easytier-cli";
             }
-            return;
+            return null;
         }
         Process p = null;
         String out = null;
@@ -934,21 +1105,20 @@ public class ProxyService extends Service {
             out = sb.toString();
             p.waitFor();
         } catch (Exception e) {
-            return;
+            return null;
         } finally {
             if (p != null) try {
                 p.destroy();
             } catch (Exception ignored) {
             }
         }
-        if (out == null) return;
+        if (out == null) return null;
         int lb = out.indexOf('[');
         int rb = out.lastIndexOf(']');
-        if (lb < 0 || rb <= lb) return;
+        if (lb < 0 || rb <= lb) return null;
         try {
             org.json.JSONArray arr = new org.json.JSONArray(out.substring(lb, rb + 1));
             List<PeerInfo> list = new ArrayList<>();
-            StringBuilder sig = new StringBuilder();
             for (int i = 0; i < arr.length(); i++) {
                 org.json.JSONObject o = arr.optJSONObject(i);
                 if (o == null) continue;
@@ -964,21 +1134,11 @@ public class ProxyService extends Service {
                 pi.nat = o.optString("nat_type", "");
                 pi.version = o.optString("version", "");
                 pi.local = pi.cost.equalsIgnoreCase("Local");
-                if (pi.local && !pi.ipv4.isEmpty()) {
-                    for (NetState n : states()) {
-                        if (pi.ipv4.equals(n.virtualIp)) n.virtualIp = pi.ipv4;
-                    }
-                }
                 list.add(pi);
-                sig.append(pi.name).append(pi.ipv4).append(pi.cost).append(pi.lat)
-                        .append(pi.loss).append(pi.rx).append(pi.tx).append(pi.nat);
             }
-            synchronized (LOCK) {
-                PEERS.clear();
-                PEERS.addAll(list);
-                PEER_SIG = sig.toString();
-            }
+            return list;
         } catch (Exception ignored) {
+            return null;
         }
     }
 
@@ -993,26 +1153,31 @@ public class ProxyService extends Service {
         Thread t = watchdog;
         watchdog = null;
         if (t != null) t.interrupt();
+        stopPeerPoller();
     }
 
+    /** 状态栏：只有真正入网才算「在线」，进程在跑但没入网会明说 */
     private void rebuildStatus() {
         if (!running) return;
         List<NetState> st = states();
         int aliveCount = 0;
+        int online = 0;
         StringBuilder sb = new StringBuilder();
         for (NetState s : st) {
             if (s.alive) aliveCount++;
+            if (s.online) online++;
             if (sb.length() > 0) sb.append(" · ");
-            sb.append(s.name).append(s.alive ? "✓" : "×");
+            sb.append(s.name).append(s.online ? "✓" : (s.alive ? "…" : "×"));
             if (!s.virtualIp.isEmpty()) sb.append(" ").append(s.virtualIp);
             if (s.peers > 0) sb.append(" 节点").append(s.peers);
         }
+        String fwd = forwardOn ? "转发开 " + lanIp + ":" + ctrlPort : "转发关";
         if (aliveCount == 0) {
-            statusText = "内核未运行（0/" + st.size() + "）· " + (forwardOn ? "转发开" : "转发关")
-                    + " · 看日志找原因";
+            statusText = "内核未运行（0/" + st.size() + "）· " + fwd + " · 看日志找原因";
+        } else if (online == 0) {
+            statusText = "未入网（0/" + st.size() + " 组）· " + fwd + " · 节点没回应，看日志/节点信息";
         } else {
-            statusText = aliveCount + "/" + st.size() + " 组在线 · " + (forwardOn ? "转发开" : "转发关")
-                    + " · " + lanIp + (forwardOn ? ":" + ctrlPort : "")
+            statusText = online + "/" + st.size() + " 组已入网 · " + fwd
                     + (sb.length() > 0 ? " · " + sb : "");
         }
         notifyStatus(statusText);

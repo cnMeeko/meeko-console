@@ -168,10 +168,34 @@ public class ProfileActivity extends Activity {
         }
         p.secret = etSecret.getText().toString().trim();
         p.peers = etPeers.getText().toString().trim();
-        if (p.peersInvalid()) {
-            Ui.toast(this, "初始节点格式不对，写成 主机:端口，例如 bm35.cn:11010");
+        Profile.PeerParse parsed = Profile.parsePeers(p.peers);
+        if (!parsed.errors.isEmpty()) {
+            // 写错的地址绝不再悄悄放行：否则内核连不上，界面却显示「已连接」
+            StringBuilder msg = new StringBuilder();
+            for (String e : parsed.errors) msg.append("· ").append(e).append("\n");
+            if (parsed.peers.isEmpty()) {
+                new AlertDialog.Builder(this)
+                        .setTitle("初始节点写错了")
+                        .setMessage(msg.toString().trim() + "\n\n正确写法：bm35.cn:11010 或 tcp://bm35.cn:11010")
+                        .setPositiveButton("返回修改", null)
+                        .show();
+                etPeers.requestFocus();
+                return;
+            }
+            msg.append("\n点「只用能用的」会保存上面 ").append(parsed.peers.size()).append(" 个有效地址。");
+            final Profile fp = p;
+            new AlertDialog.Builder(this)
+                    .setTitle("初始节点有写错的部分")
+                    .setMessage(msg.toString().trim())
+                    .setNegativeButton("返回修改", (d, w) -> etPeers.requestFocus())
+                    .setPositiveButton("只用能用的", (d, w) -> doSave(fp))
+                    .show();
             return;
         }
+        doSave(p);
+    }
+
+    private void doSave(Profile p) {
         p.ipv4 = etIpv4.getText().toString().trim();
         p.subnetProxy = etSubnet.getText().toString().trim();
         p.listenPort = parseInt(etListen.getText().toString(), 11010);

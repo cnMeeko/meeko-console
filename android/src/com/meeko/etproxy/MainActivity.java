@@ -261,9 +261,18 @@ public class MainActivity extends Activity {
                             tport = Integer.parseInt(target.substring(idx + 1));
                             host = target.substring(0, idx);
                         } catch (NumberFormatException e) {
-                            Ui.toast(this, "端口格式不对");
+                            Ui.toast(this, "端口格式不对，写成 IP:端口，例如 192.168.3.3:80");
                             return;
                         }
+                    }
+                    host = host.trim();
+                    if (host.isEmpty() || host.contains(" ") || host.contains("/")) {
+                        Ui.toast(this, "目标主机不对，写成 IP:端口，例如 192.168.3.3:80");
+                        return;
+                    }
+                    if (tport < 1 || tport > 65535) {
+                        Ui.toast(this, "目标端口要在 1-65535 之间");
+                        return;
                     }
                     int lport;
                     try {
@@ -287,11 +296,16 @@ public class MainActivity extends Activity {
                         Ui.toast(this, "本地端口不能和控制端口相同");
                         return;
                     }
+                    if (!ProxyService.portFree(lport)) {
+                        Ui.toast(this, "本地端口 " + lport + " 已被其他程序占用，换一个");
+                        return;
+                    }
                     rules.add(lport + "|" + host + "|" + tport);
                     Profiles.setManualForwards(MainActivity.this, rules);
                     renderForwards();
                     ServiceStarter.reloadFixed(MainActivity.this);
-                    Ui.toast(this, "已添加：" + lport + " → " + host + ":" + tport);
+                    Ui.toast(this, "已添加：" + lport + " → " + host + ":" + tport
+                            + (ProxyService.isForwardOn() ? "，立刻生效" : "，启动转发后生效"));
                 })
                 .show();
     }
@@ -670,6 +684,16 @@ public class MainActivity extends Activity {
             startActivity(new Intent(this, ProfileActivity.class));
             return;
         }
+        for (Profile p : enabled) {
+            String problem = p.peerProblem();
+            if (problem != null) {
+                Ui.toast(this, "「" + p.title() + "」的初始节点写错了：" + problem);
+                Intent i = new Intent(this, ProfileActivity.class);
+                i.putExtra("id", p.id);
+                startActivity(i);
+                return;
+            }
+        }
         savePort();
         ServiceStarter.start(this, true);
     }
@@ -679,19 +703,16 @@ public class MainActivity extends Activity {
             Ui.toast(this, "先启动 EasyTier，再开转发");
             return;
         }
-        if (!ProxyService.isForwardOn()) {
-            boolean anyAlive = false;
-            for (ProxyService.NetState st : ProxyService.states()) if (st.alive) anyAlive = true;
-            if (!anyAlive) {
-                Ui.toast(this, "EasyTier 还没连上节点，等状态变绿再开转发");
-                return;
-            }
+        if (!ProxyService.isForwardOn() && !ProxyService.anyOnline()) {
+            Ui.toast(this, "还没有任何一组真正入网（节点没回应或地址写错），先看「节点信息」和日志");
+            return;
         }
         if (ProxyService.isForwardOn()) {
             ServiceStarter.stopForward(this);
         } else {
             savePort();
             ServiceStarter.startForward(this);
+            Ui.toast(this, "转发地址 http://" + ProxyService.lanIpText() + ":" + Profiles.ctrlPort(this) + "/目标IP:端口");
         }
     }
 
@@ -731,7 +752,9 @@ public class MainActivity extends Activity {
         boolean fwd = ProxyService.isForwardOn();
         tvStatus.setText(ProxyService.statusText());
         tvAddr.setText(ProxyService.lanIpText() + ":" + Profiles.ctrlPort(this));
-        tvOnline.setText(ProxyService.states().size() + " 组配置");
+        int onlineCount = 0;
+        for (ProxyService.NetState st : ProxyService.states()) if (st.online) onlineCount++;
+        tvOnline.setText(ProxyService.states().size() + " 组配置 · " + onlineCount + " 组已入网");
 
         btnToggle.setText(run ? "停止" : "启动");
         if (run) {
@@ -809,7 +832,8 @@ public class MainActivity extends Activity {
         List<Profile> list = Profiles.load(this);
         StringBuilder sig = new StringBuilder();
         for (Profile p : list) sig.append(p.id).append(p.title()).append(p.enabled).append(p.networkName);
-        for (ProxyService.NetState s : ProxyService.states()) sig.append(s.id).append(s.alive).append(s.virtualIp).append(s.peers);
+        for (ProxyService.NetState s : ProxyService.states()) sig.append(s.id).append(s.alive).append(s.online)
+                .append(s.phase).append(s.virtualIp).append(s.peers).append(s.restarts).append(s.lastError);
         if (sig.toString().equals(lastGroupSignature)) return;
         lastGroupSignature = sig.toString();
 
@@ -836,7 +860,8 @@ public class MainActivity extends Activity {
         headRow.setPadding(0, Ui.dp(this, 4), 0, Ui.dp(this, 4));
 
         View dot = new View(this);
-        dot.setBackground(Ui.bg(this, st != null && st.alive ? R.drawable.dot_on : R.drawable.dot_off));
+        dot.setBackground(Ui.bg(this, st != null && st.online ? R.drawable.dot_on
+                : (st != null && st.alive ? R.drawable.dot_warn : R.drawable.dot_off)));
         LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(Ui.dp(this, 10), Ui.dp(this, 10));
         dlp.rightMargin = Ui.dp(this, 10);
         headRow.addView(dot, dlp);
@@ -844,19 +869,25 @@ public class MainActivity extends Activity {
         LinearLayout names = Ui.column(this);
         names.addView(Ui.text(this, p.title(), 15, Ui.color(this, R.color.text), true));
         String nodeInfo = "未启动";
+        int infoColor = Ui.color(this, R.color.sub);
         if (st != null) {
-            if (st.alive) {
-                nodeInfo = (st.virtualIp.isEmpty() ? "已连上" : "IP " + st.virtualIp)
-                        + " · " + (st.peers > 0 ? st.peers + " 个节点" : "暂无其他节点");
-            } else {
-                nodeInfo = "等待连接";
-            }
+            nodeInfo = LinkState.cardText(st.alive, st.online, st.phase, st.virtualIp, st.peers);
+            if (st.online) infoColor = Ui.color(this, R.color.ok);
+            else if (st.alive) infoColor = Ui.color(this, R.color.warn);
+            else if (LinkState.ERROR.equals(st.phase)) infoColor = Ui.color(this, R.color.bad);
         }
         TextView meta = Ui.sub(this, "网络 " + (p.networkName.isEmpty() ? "—" : p.networkName)
                 + " · " + nodeInfo
                 + (st != null && st.restarts > 0 ? " · 重连 " + st.restarts + " 次" : ""));
+        meta.setTextColor(infoColor);
         meta.setPadding(0, Ui.dp(this, 2), 0, 0);
         names.addView(meta);
+        if (st != null && !st.lastError.isEmpty() && !st.online) {
+            TextView err = Ui.sub(this, st.lastError);
+            err.setTextColor(Ui.color(this, R.color.bad));
+            err.setPadding(0, Ui.dp(this, 2), 0, 0);
+            names.addView(err);
+        }
         headRow.addView(names, new LinearLayout.LayoutParams(0, -2, 1f));
 
         android.widget.Switch sw = new android.widget.Switch(this);

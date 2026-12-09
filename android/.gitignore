@@ -1,3 +1,5 @@
 build/
 dist/
-meeko.keystore
+# 签名密钥故意入库：APK 由 GitHub Actions 统一构建，签名必须固定，否则设备上覆盖升级会报「签名不一致」。
+# 密钥口令见 build.sh（meeko123），只用于这个自用 App。
+!meeko.keystore
