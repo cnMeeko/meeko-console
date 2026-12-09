@@ -47,14 +47,24 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      - name: 安装 Android SDK（platform 34 + build-tools 34.0.0）
-        uses: android-actions/setup-android@v3
-
-      - name: 安装构建组件
+      - name: 准备 Android SDK（platform 34 + build-tools 34.0.0）
+        # 不用 setup-android：它会跑 sdkmanager --licenses，在无 TTY 的 runner 上偶发失败
         run: |
           set -euo pipefail
-          sdkmanager --install "platforms;android-34" "build-tools;34.0.0" >/dev/null
-          ls "$ANDROID_SDK_ROOT/build-tools/34.0.0" | head
+          SDK="$HOME/android-sdk"
+          mkdir -p "$SDK/build-tools" "$SDK/platforms"
+          curl -fsSL -o /tmp/bt.zip https://dl.google.com/android/repository/build-tools_r34-linux.zip
+          unzip -q -o /tmp/bt.zip -d /tmp/bt
+          rm -rf "$SDK/build-tools/34.0.0"
+          mv /tmp/bt/android-14 "$SDK/build-tools/34.0.0"
+          curl -fsSL -o /tmp/pf.zip https://dl.google.com/android/repository/platform-34-ext7_r03.zip
+          unzip -q -o /tmp/pf.zip -d /tmp/pf
+          rm -rf "$SDK/platforms/android-34"
+          mv /tmp/pf/android-34 "$SDK/platforms/android-34"
+          chmod +x "$SDK/build-tools/34.0.0"/{aapt2,d8,apksigner,zipalign}
+          ls "$SDK/build-tools/34.0.0/aapt2" "$SDK/platforms/android-34/android.jar"
+          echo "ANDROID_SDK_ROOT=$SDK" >> "$GITHUB_ENV"
+          echo "SDK=$SDK" >> "$GITHUB_ENV"
 
       - name: 构建 APK
         working-directory: android
