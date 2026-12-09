@@ -58,18 +58,15 @@ jobs:
 
       - name: 构建 APK
         working-directory: android
-        env:
-          SDK: ${{ env.ANDROID_SDK_ROOT }}
         run: |
           set -euo pipefail
+          echo "SDK=$ANDROID_SDK_ROOT"
           chmod +x build.sh
           ./build.sh
           ls -lh dist
 
       - name: 逻辑自测（状态判定 + 初始节点解析）
         working-directory: android
-        env:
-          SDK: ${{ env.ANDROID_SDK_ROOT }}
         run: |
           set -euo pipefail
           chmod +x test/run.sh
