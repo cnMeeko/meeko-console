@@ -33,10 +33,12 @@ cp build/base.apk build/unsigned.apk
 mkdir -p build/stage/lib/arm64-v8a build/stage/lib/armeabi-v7a
 cp libs/libeasytiercore.so build/stage/lib/arm64-v8a/libeasytiercore.so
 cp libs/libeasytiercli.so build/stage/lib/arm64-v8a/libeasytiercli.so
+cp libs/libhev-socks5-tunnel.so build/stage/lib/arm64-v8a/libhev-socks5-tunnel.so
 cp libs/armeabi-v7a/libeasytiercore.so build/stage/lib/armeabi-v7a/libeasytiercore.so
 cp libs/armeabi-v7a/libeasytiercli.so build/stage/lib/armeabi-v7a/libeasytiercli.so
+cp libs/armeabi-v7a/libhev-socks5-tunnel.so build/stage/lib/armeabi-v7a/libhev-socks5-tunnel.so
 cp build/dex/classes.dex build/stage/classes.dex
-(cd build/stage && zip -q ../unsigned.apk classes.dex lib/arm64-v8a/libeasytiercore.so lib/arm64-v8a/libeasytiercli.so lib/armeabi-v7a/libeasytiercore.so lib/armeabi-v7a/libeasytiercli.so)
+(cd build/stage && zip -q ../unsigned.apk classes.dex lib/arm64-v8a/libeasytiercore.so lib/arm64-v8a/libeasytiercli.so lib/arm64-v8a/libhev-socks5-tunnel.so lib/armeabi-v7a/libeasytiercore.so lib/armeabi-v7a/libeasytiercli.so lib/armeabi-v7a/libhev-socks5-tunnel.so)
 
 # -p：让未压缩的 .so 按页对齐。之前少了 -p，国产 ROM 装包会直接报「解包错误」。
 "$BT/zipalign" -f -p 4 build/unsigned.apk build/aligned.apk

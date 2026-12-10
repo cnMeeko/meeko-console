@@ -92,7 +92,7 @@ public class Profile {
 
     /**
      * 严格解析初始节点，容忍常见手写格式，但不再把明显写错的东西丢给内核：
-     * bm35.cn / bm35.cn:11010 / tcp://bm35.cn:11010 / udp://1.2.3.4:11010 / "bm35.cn 11010"。
+     * 节点地址 / 节点地址:11010 / tcp://节点地址:11010 / udp://1.2.3.4:11010 / "节点地址 11010"。
      * 写错（协议不支持、主机名乱填、端口越界）会进 errors，界面直接告诉用户哪一段不对，
      * 而不是让内核默默连不上、界面还显示「已连接」。
      */
@@ -106,15 +106,15 @@ public class Profile {
             String token = rawToken.trim();
             if (token.isEmpty()) continue;
 
-            // 纯端口：贴到上一个主机上，例如 "bm35.cn 11010"
+            // 纯端口：贴到上一个主机上，例如 "节点地址 11010"
             if (token.matches("[0-9]{1,5}")) {
-                if (res.peers.isEmpty()) res.errors.add("「" + token + "」只有端口没有主机，例如 bm35.cn:11010");
+                if (res.peers.isEmpty()) res.errors.add("「" + token + "」只有端口没有主机，例如 节点地址:11010");
                 else res.peers.set(res.peers.size() - 1, withPort(res.peers.get(res.peers.size() - 1), token));
                 continue;
             }
             // ":端口" 这种，也贴到上一个主机上
             if (token.matches(":[0-9]{1,5}")) {
-                if (res.peers.isEmpty()) res.errors.add("「" + token + "」只有端口没有主机，例如 bm35.cn:11010");
+                if (res.peers.isEmpty()) res.errors.add("「" + token + "」只有端口没有主机，例如 节点地址:11010");
                 else res.peers.set(res.peers.size() - 1, withPort(res.peers.get(res.peers.size() - 1), token.substring(1)));
                 continue;
             }
@@ -130,11 +130,11 @@ public class Profile {
                     continue;
                 }
             } else if (token.contains("://")) {
-                res.errors.add("「" + token + "」地址格式不对，例如 bm35.cn:11010");
+                res.errors.add("「" + token + "」地址格式不对，例如 节点地址:11010");
                 continue;
             }
             if (body.isEmpty()) {
-                res.errors.add("「" + token + "」缺少主机名，例如 bm35.cn:11010");
+                res.errors.add("「" + token + "」缺少主机名，例如 节点地址:11010");
                 continue;
             }
 
@@ -169,7 +169,7 @@ public class Profile {
             }
             host = host.trim();
             if (host.isEmpty()) {
-                res.errors.add("「" + token + "」缺少主机名，例如 bm35.cn:11010");
+                res.errors.add("「" + token + "」缺少主机名，例如 节点地址:11010");
                 continue;
             }
             if (!isValidHost(host)) {
@@ -179,7 +179,7 @@ public class Profile {
             int port;
             if (portStr.isEmpty()) {
                 if ("ws".equals(scheme) || "wss".equals(scheme)) {
-                    res.errors.add("「" + token + "」ws/wss 要带端口，例如 ws://bm35.cn:11011");
+                    res.errors.add("「" + token + "」ws/wss 要带端口，例如 ws://节点地址:11011");
                     continue;
                 }
                 port = 11010;

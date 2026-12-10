@@ -39,7 +39,7 @@ public class MainActivity extends Activity {
     private FrameLayout overlay;
     private String lastPeerSig = "";
     private TextView tvStatus, tvAddr, tvOnline, tvLog, tvEmpty;
-    private Button btnToggle, btnForward, btnCheck;
+    private Button btnToggle, btnForward, btnCheck, btnVpn;
     private EditText etPort;
     private TextView tvVer, tvUpdateMsg;
     private android.widget.ScrollView logScroll;
@@ -163,9 +163,15 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams fpl = new LinearLayout.LayoutParams(Ui.dp(this, 104), -2);
         fpl.topMargin = Ui.dp(this, 6);
         right.addView(btnForward, fpl);
+        btnVpn = Ui.ghost(this, "开 VPN");
+        btnVpn.setTextSize(11);
+        LinearLayout.LayoutParams vpl = new LinearLayout.LayoutParams(Ui.dp(this, 104), -2);
+        vpl.topMargin = Ui.dp(this, 6);
+        right.addView(btnVpn, vpl);
         head.addView(right);
         btnToggle.setOnClickListener(v -> toggleKernel());
         btnForward.setOnClickListener(v -> toggleForward());
+        btnVpn.setOnClickListener(v -> toggleVpn());
         rootEasy.addView(head);
 
         // 网络组（标题右侧就是添加入口）
@@ -546,14 +552,16 @@ public class MainActivity extends Activity {
         LinearLayout body = Ui.column(this);
         body.setPadding(Ui.dp(this, 16), Ui.dp(this, 14), Ui.dp(this, 16), Ui.dp(this, 24));
         TextView help = Ui.text(this, "1. EasyTier 页：先填网络组（网络名称、网络密钥、初始节点），点右侧「启动」。\n\n"
-                + "2. 组网成功后点「启动转发」，电脑访问 http://手机IP:控制端口/目标IP:端口，"
+                + "2. 等这组显示「已入网」，点「开 VPN」并授权一次——之后手机就像连了 VPN，"
+                + "浏览器、远程桌面、SSH 都能直接访问内网地址（只接管虚拟网段和你填的子网，不影响正常上网）。\n\n"
+                + "3. 不想开 VPN 时点「启动转发」，电脑访问 http://手机IP:控制端口/目标IP:端口，"
                 + "例如 http://192.168.0.199:8666/192.168.3.3:80。\n\n"
-                + "3. 也可把手机当 HTTP 代理用：代理地址填 手机IP:控制端口，支持 HTTPS。\n\n"
-                + "4. 手机浏览器无法访问 6665-6669 端口，控制端口请用 8666 之类。\n\n"
-                + "5. 转发设置页可加「手动转发」：一条固定映射 本地端口 → 目标 IP:端口，长期有效、不占虚拟 IP、不会自动释放。\n\n"
-                + "6. 自动转发（路径方式）连接空闲 5 分钟会自动释放，属正常现象。\n\n"
-                + "7. 网络组卡片点一下展开详情，长按可删除；开关控制该组是否参与组网。\n\n"
-                + "8. 我的 → 后台运行：开机自动运行、后台保活、后台白名单，三项都开更稳。", 14, Ui.color(this, R.color.text), false);
+                + "4. 也可把手机当 HTTP 代理用：代理地址填 手机IP:控制端口，支持 HTTPS。\n\n"
+                + "5. 手机浏览器无法访问 6665-6669 端口，控制端口请用 8666 之类。\n\n"
+                + "6. 转发设置页可加「手动转发」：一条固定映射 本地端口 → 目标 IP:端口，长期有效、不占虚拟 IP、不会自动释放。\n\n"
+                + "7. 自动转发（路径方式）连接空闲 5 分钟会自动释放，属正常现象。\n\n"
+                + "8. 网络组卡片点一下展开详情，长按可删除；开关控制该组是否参与组网。\n\n"
+                + "9. 我的 → 后台运行：开机自动运行、后台保活、后台白名单，三项都开更稳。", 14, Ui.color(this, R.color.text), false);
         help.setLineSpacing(Ui.dp(this, 4), 1.15f);
         ScrollView sv = new ScrollView(this);
         sv.addView(help);
@@ -716,6 +724,71 @@ public class MainActivity extends Activity {
         }
     }
 
+    private static final int REQ_VPN = 2001;
+    private long pendingVpnId = 0;
+
+    /** VPN 开关：真建 TUN，把内网网段导进 EasyTier；只接管内网，不动正常上网 */
+    private void toggleVpn() {
+        if (EtVpnService.isRunning()) {
+            Intent i = new Intent(this, EtVpnService.class);
+            i.setAction(EtVpnService.ACTION_STOP);
+            startService(i);
+            return;
+        }
+        if (!ProxyService.isRunning()) {
+            Ui.toast(this, "先点「启动」把 EasyTier 跑起来，再开 VPN");
+            return;
+        }
+        ProxyService.NetState pick = null;
+        for (ProxyService.NetState st : ProxyService.states()) {
+            if (st.online && st.peers > 0 && st.virtualIp != null && !st.virtualIp.isEmpty()) {
+                pick = st;
+                break;
+            }
+        }
+        if (pick == null) {
+            Ui.toast(this, "还没有任何一组真正入网（拿到虚拟 IP），等显示「已入网」再开 VPN");
+            return;
+        }
+        pendingVpnId = pick.id;
+        Intent prep;
+        try {
+            prep = android.net.VpnService.prepare(this);
+        } catch (Exception e) {
+            Ui.toast(this, "这个系统不给建 VPN：" + e);
+            return;
+        }
+        if (prep != null) {
+            startActivityForResult(prep, REQ_VPN);
+            return;
+        }
+        startVpn(pick.id);
+    }
+
+    private void startVpn(long id) {
+        Intent i = new Intent(this, EtVpnService.class);
+        i.setAction(EtVpnService.ACTION_START);
+        i.putExtra(EtVpnService.EXTRA_ID, id);
+        startService(i);
+        Ui.toast(this, "正在开 VPN：只接管虚拟网段与内网子网，正常上网不受影响");
+    }
+
+    private void stopVpn(String why) {
+        Intent i = new Intent(this, EtVpnService.class);
+        i.setAction(EtVpnService.ACTION_STOP);
+        startService(i);
+        if (why != null) Ui.toast(this, why);
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQ_VPN) {
+            if (resultCode == RESULT_OK) startVpn(pendingVpnId);
+            else Ui.toast(this, "没拿到 VPN 授权，开不了 VPN");
+        }
+    }
+
     private void savePort() {
         try {
             int p = Integer.parseInt(etPort.getText().toString().trim());
@@ -767,6 +840,12 @@ public class MainActivity extends Activity {
         btnForward.setText(fwd ? "停止转发" : "启动转发");
         btnForward.setEnabled(run);
         btnForward.setAlpha(run ? 1f : 0.45f);
+
+        boolean vpn = EtVpnService.isRunning();
+        if (vpn && !run) stopVpn("EasyTier 已停止，VPN 一并关掉");
+        btnVpn.setText(vpn ? "关 VPN" : "开 VPN");
+        btnVpn.setEnabled(run || vpn);
+        btnVpn.setAlpha(run || vpn ? 1f : 0.45f);
         btnForward.setTextColor(Ui.color(this, fwd ? R.color.primary : R.color.sub));
 
         StringBuilder sb = new StringBuilder();

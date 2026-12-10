@@ -86,7 +86,7 @@ public class ProfileActivity extends Activity {
         base.addView(Ui.field(this, "网络密钥（EasyTier network secret）", etSecret));
         base.addView(Ui.spacerH(this, 10));
 
-        etPeers = Ui.inputMulti(this, "bm35.cn:11010（可只写域名，默认 11010）；多个用逗号分隔", 3);
+        etPeers = Ui.inputMulti(this, "节点地址:11010（可只写域名，默认 11010）；多个用逗号分隔", 3);
         base.addView(Ui.field(this, "初始节点（peers，可填域名/IP:端口）", etPeers));
         root.addView(base);
 
@@ -176,7 +176,7 @@ public class ProfileActivity extends Activity {
             if (parsed.peers.isEmpty()) {
                 new AlertDialog.Builder(this)
                         .setTitle("初始节点写错了")
-                        .setMessage(msg.toString().trim() + "\n\n正确写法：bm35.cn:11010 或 tcp://bm35.cn:11010")
+                        .setMessage(msg.toString().trim() + "\n\n正确写法：节点地址:11010 或 tcp://节点地址:11010")
                         .setPositiveButton("返回修改", null)
                         .show();
                 etPeers.requestFocus();
