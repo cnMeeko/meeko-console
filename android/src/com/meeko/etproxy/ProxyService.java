@@ -102,7 +102,12 @@ public class ProxyService extends Service {
         int restarts;
         long nextAttempt;
         boolean portWarned;
-        boolean triedUdp;
+        /** 本次入网用不用 UDP；每失败一次翻转一次，不在一种协议上卡死 */
+        boolean useUdp;
+        /** 已经切换过几次 TCP/UDP */
+        int protoSwitches;
+        /** 内核“活着但不监听 SOCKS5”被重启过几次 */
+        int hungKills;
         boolean dhcpWarned;
         boolean hungWarned;
     }
@@ -677,7 +682,7 @@ public class ProxyService extends Service {
         }
         if (!peers.isEmpty()) {
             for (int i = 0; i < peers.size(); i++) peers.set(i, resolvePeer(peers.get(i)));
-            if (s.triedUdp) {
+            if (s.useUdp) {
                 for (int i = 0; i < peers.size(); i++) {
                     String u = peers.get(i);
                     if (u.startsWith("tcp://")) peers.set(i, "udp://" + u.substring(6));
@@ -774,7 +779,7 @@ public class ProxyService extends Service {
             st.socksReady = false;
             pipe(s, st);
             final List<String> probeList = new ArrayList<>(peers);
-            if (!probeList.isEmpty() && !s.triedUdp) {
+            if (!probeList.isEmpty() && !s.useUdp) {
                 new Thread(() -> {
                     try {
                         probePeers(p, probeList, st);
@@ -881,38 +886,51 @@ public class ProxyService extends Service {
                             log("[" + s.profile.title() + "] 进程在跑但本地 SOCKS5 " + s.profile.socksPort
                                     + " 没监听，内核可能没起来（看上面几行日志）");
                         }
-                        // 进程活着但十几秒都不监听：内核卡住了，直接重启，别让界面一直假装正常
-                        if (!socksOk && life > 20000) {
-                            if (!s.hungWarned) {
-                                s.hungWarned = true;
-                                log("[" + s.profile.title() + "] 内核 20 秒没监听 SOCKS5，判定卡死，重启它");
+                        // 进程活着但 45 秒都不监听：内核真卡住了，重启它（最多 3 次，别无限折腾）
+                        if (!socksOk && life > 45000) {
+                            if (s.hungKills >= 3) {
+                                if (!s.hungWarned) {
+                                    s.hungWarned = true;
+                                    log("[" + s.profile.title() + "] 内核重启 3 次后 SOCKS5 " + s.profile.socksPort
+                                            + " 还是没监听，先停在这里，看上面内核自己打的日志");
+                                    if (st != null) st.lastError = "内核起不来：本地 SOCKS5 一直没监听";
+                                }
+                            } else {
+                                s.hungKills++;
+                                s.hungWarned = false;
+                                log("[" + s.profile.title() + "] 45 秒没监听 SOCKS5，重启内核（第 " + s.hungKills + " 次）");
+                                try {
+                                    s.process.destroy();
+                                } catch (Exception ignored) {
+                                }
+                                s.nextAttempt = now + 3000;
+                                continue;
                             }
-                            try {
-                                s.process.destroy();
-                            } catch (Exception ignored) {
-                            }
-                            s.nextAttempt = now + 1000;
-                            continue;
                         }
 
-                        boolean online = st != null && (st.peers > 0 || !st.virtualIp.isEmpty());
+                        boolean online = st != null && st.peers > 0;
                         if (st != null) {
                             st.online = online;
                             if (online) {
                                 st.phase = LinkState.ONLINE;
                                 st.restarts = 0;
                                 s.restarts = 0;
-                                s.triedUdp = false;
+                                s.useUdp = false;
+                                s.protoSwitches = 0;
+                                s.hungKills = 0;
                                 if (st.lastError.startsWith("节点地址连不上")) st.lastError = "";
                             } else if (!LinkState.ERROR.equals(st.phase)) {
                                 st.phase = LinkState.phase(true, false, life);
                             }
                         }
 
-                        // TCP 入网 18s 还没有 peer：换成 udp:// 再试（很多移动网络封 TCP 出站）
-                        if (!s.triedUdp && online == false && life > 18000 && hasTcpPeer(s.profile)) {
-                            s.triedUdp = true;
-                            log("[" + s.profile.title() + "] TCP 18s 没连上节点，改用 UDP 入网重试");
+                        // TCP 35s 还没 peer：换成 udp:// 再试；UDP 也不成就切回 TCP，最多来回 4 次
+                        // （以前切到 UDP 就再也不回头，UDP 被封等于永久连不上）
+                        if (!online && life > 35000 && s.protoSwitches < 4 && hasSwappablePeer(s.profile)) {
+                            s.protoSwitches++;
+                            s.useUdp = !s.useUdp;
+                            log("[" + s.profile.title() + "] 35 秒没入网，改用 " + (s.useUdp ? "UDP" : "TCP")
+                                    + " 重新连（第 " + s.protoSwitches + " 次切换）");
                             try {
                                 s.process.destroy();
                             } catch (Exception ignored) {
@@ -995,9 +1013,12 @@ public class ProxyService extends Service {
                 + ((masked >>> 8) & 0xFF) + "." + (masked & 0xFF) + "/" + prefix;
     }
 
-    private boolean hasTcpPeer(Profile p) {
-        if (p.peers == null) return false;
-        return p.peers.contains("tcp://") || p.peers.contains("://") == false;
+    /** 有没有能在 tcp/udp 之间互换的初始节点（ws/wss/quic 之类换不了） */
+    private boolean hasSwappablePeer(Profile p) {
+        for (String u : p.peerList()) {
+            if (u.startsWith("tcp://") || u.startsWith("udp://")) return true;
+        }
+        return false;
     }
 
     private Thread peerPoller;
@@ -1019,6 +1040,8 @@ public class ProxyService extends Service {
                 for (Session s : snapshot) {
                     if (!running) return;
                     if (s.process == null || !s.process.isAlive()) continue;
+                    // 内核刚起来那几秒先别问，避免启动期一堆 easytier-cli 抢 CPU
+                    if (System.currentTimeMillis() - s.lastStart < 3000) continue;
                     List<PeerInfo> list = readPeers(s.profile.rpcPort);
                     if (list == null) continue;          // 内核还没准备好，下一轮再问
                     int remote = 0;
@@ -1034,8 +1057,9 @@ public class ProxyService extends Service {
                     if (st != null) {
                         if (!localIp.isEmpty()) st.virtualIp = localIp;
                         st.peers = remote;
-                        st.socksReady = true;
-                        st.online = remote > 0 || !st.virtualIp.isEmpty();
+                        st.socksReady = portOpen(s.profile.socksPort);
+                        // 只认「有对端」：自己的虚拟 IP 一启动就有，拿它当已连接就是误报
+                        st.online = remote > 0;
                         if (st.online) {
                             st.phase = LinkState.ONLINE;
                         } else if (LinkState.ONLINE.equals(st.phase)) {
