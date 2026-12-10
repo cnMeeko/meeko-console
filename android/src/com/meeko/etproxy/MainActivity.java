@@ -381,6 +381,16 @@ public class MainActivity extends Activity {
                     }
                 }), null));
         card.addView(mineDivider());
+        card.addView(mineRow("启动即建 VPN", "点启动时一并申请 VPN 授权，入网后自动建 TUN，整机可直接访问内网", mineSwitch(
+                Profiles.autoVpn(this), (b, checked) -> {
+                    Profiles.setAutoVpn(this, checked);
+                    if (checked && !EtVpnService.isRunning() && ProxyService.isRunning()) {
+                        autoVpnSuppressed = false;
+                        autoVpnRetryAt = 0;
+                        Ui.toast(this, "已打开：入网后会自动建 VPN");
+                    }
+                }), null));
+        card.addView(mineDivider());
         card.addView(mineRow("后台白名单",
                 batteryOptimized() ? "已加入白名单（已允许后台运行）" : "未加入，拨开右侧开关去系统设置允许",
                 mineSwitch(batteryOptimized(), (b, checked) -> {
@@ -552,16 +562,18 @@ public class MainActivity extends Activity {
         LinearLayout body = Ui.column(this);
         body.setPadding(Ui.dp(this, 16), Ui.dp(this, 14), Ui.dp(this, 16), Ui.dp(this, 24));
         TextView help = Ui.text(this, "1. EasyTier 页：先填网络组（网络名称、网络密钥、初始节点），点右侧「启动」。\n\n"
-                + "2. 等这组显示「已入网」，点「开 VPN」并授权一次——之后手机就像连了 VPN，"
-                + "浏览器、远程桌面、SSH 都能直接访问内网地址（只接管虚拟网段和你填的子网，不影响正常上网）。\n\n"
-                + "3. 不想开 VPN 时点「启动转发」，电脑访问 http://手机IP:控制端口/目标IP:端口，"
+                + "2. 启动时会顺带弹出一次 VPN 授权（跟官方客户端一样），授权后等这组显示「已入网」，"
+                + "App 会自动建 VPN——之后手机整机就像连进内网，浏览器、远程桌面、SSH 都能直接访问内网地址。\n\n"
+                + "3. VPN 只接管虚拟网段和你填的子网，正常上网不受影响；不想用时点右上「关 VPN」，"
+                + "或在「我的」里关掉「启动即建 VPN」。\n\n"
+                + "4. 不想开 VPN 时点「启动转发」，电脑访问 http://手机IP:控制端口/目标IP:端口，"
                 + "例如 http://192.168.0.199:8666/192.168.3.3:80。\n\n"
-                + "4. 也可把手机当 HTTP 代理用：代理地址填 手机IP:控制端口，支持 HTTPS。\n\n"
-                + "5. 手机浏览器无法访问 6665-6669 端口，控制端口请用 8666 之类。\n\n"
-                + "6. 转发设置页可加「手动转发」：一条固定映射 本地端口 → 目标 IP:端口，长期有效、不占虚拟 IP、不会自动释放。\n\n"
-                + "7. 自动转发（路径方式）连接空闲 5 分钟会自动释放，属正常现象。\n\n"
-                + "8. 网络组卡片点一下展开详情，长按可删除；开关控制该组是否参与组网。\n\n"
-                + "9. 我的 → 后台运行：开机自动运行、后台保活、后台白名单，三项都开更稳。", 14, Ui.color(this, R.color.text), false);
+                + "5. 也可把手机当 HTTP 代理用：代理地址填 手机IP:控制端口，支持 HTTPS。\n\n"
+                + "6. 手机浏览器无法访问 6665-6669 端口，控制端口请用 8666 之类。\n\n"
+                + "7. 转发设置页可加「手动转发」：一条固定映射 本地端口 → 目标 IP:端口，长期有效、不占虚拟 IP、不会自动释放。\n\n"
+                + "8. 自动转发（路径方式）连接空闲 5 分钟会自动释放，属正常现象。\n\n"
+                + "9. 网络组卡片点一下展开详情，长按可删除；开关控制该组是否参与组网。\n\n"
+                + "10. 我的 → 后台运行：开机自动运行、后台保活、后台白名单，三项都开更稳。", 14, Ui.color(this, R.color.text), false);
         help.setLineSpacing(Ui.dp(this, 4), 1.15f);
         ScrollView sv = new ScrollView(this);
         sv.addView(help);
@@ -703,6 +715,25 @@ public class MainActivity extends Activity {
             }
         }
         savePort();
+        // 跟官方客户端一致：点启动就顺带把 VPN 授权要过来，等入网后自动建 TUN
+        if (Profiles.autoVpn(this)) {
+            Intent prep = null;
+            try {
+                prep = android.net.VpnService.prepare(this);
+            } catch (Exception ignored) {
+            }
+            if (prep != null) {
+                pendingKernelStart = true;
+                startActivityForResult(prep, REQ_VPN_START);
+                return;
+            }
+        }
+        doStartKernel();
+    }
+
+    private void doStartKernel() {
+        autoVpnSuppressed = false;
+        autoVpnRetryAt = 0;
         ServiceStarter.start(this, true);
     }
 
@@ -725,14 +756,17 @@ public class MainActivity extends Activity {
     }
 
     private static final int REQ_VPN = 2001;
+    private static final int REQ_VPN_START = 2002;
     private long pendingVpnId = 0;
+    private boolean pendingKernelStart = false;
+    private boolean autoVpnSuppressed = false;
+    private long autoVpnRetryAt = 0;
 
     /** VPN 开关：真建 TUN，把内网网段导进 EasyTier；只接管内网，不动正常上网 */
     private void toggleVpn() {
         if (EtVpnService.isRunning()) {
-            Intent i = new Intent(this, EtVpnService.class);
-            i.setAction(EtVpnService.ACTION_STOP);
-            startService(i);
+            autoVpnSuppressed = true;   // 用户主动关掉，就别在后台自己又开
+            stopVpn("已手动关闭 VPN");
             return;
         }
         if (!ProxyService.isRunning()) {
@@ -751,6 +785,7 @@ public class MainActivity extends Activity {
             return;
         }
         pendingVpnId = pick.id;
+        autoVpnSuppressed = false;
         Intent prep;
         try {
             prep = android.net.VpnService.prepare(this);
@@ -766,11 +801,15 @@ public class MainActivity extends Activity {
     }
 
     private void startVpn(long id) {
+        startVpn(id, false);
+    }
+
+    private void startVpn(long id, boolean quiet) {
         Intent i = new Intent(this, EtVpnService.class);
         i.setAction(EtVpnService.ACTION_START);
         i.putExtra(EtVpnService.EXTRA_ID, id);
         startService(i);
-        Ui.toast(this, "正在开 VPN：只接管虚拟网段与内网子网，正常上网不受影响");
+        if (!quiet) Ui.toast(this, "正在开 VPN：只接管虚拟网段与内网子网，正常上网不受影响");
     }
 
     private void stopVpn(String why) {
@@ -786,6 +825,11 @@ public class MainActivity extends Activity {
         if (requestCode == REQ_VPN) {
             if (resultCode == RESULT_OK) startVpn(pendingVpnId);
             else Ui.toast(this, "没拿到 VPN 授权，开不了 VPN");
+        } else if (requestCode == REQ_VPN_START) {
+            if (resultCode != RESULT_OK) {
+                Ui.toast(this, "没授权 VPN：先按转发模式用，想整机访问内网再去「我的」里打开 VPN");
+            }
+            doStartKernel();
         }
     }
 
@@ -843,6 +887,25 @@ public class MainActivity extends Activity {
 
         boolean vpn = EtVpnService.isRunning();
         if (vpn && !run) stopVpn("EasyTier 已停止，VPN 一并关掉");
+        if (!run) autoVpnSuppressed = false;
+
+        // 启动后自动建 VPN：等到某组真正入网（拿到虚拟 IP 且有对端）就自己建 TUN
+        if (run && !vpn && Profiles.autoVpn(this) && !autoVpnSuppressed
+                && System.currentTimeMillis() >= autoVpnRetryAt) {
+            ProxyService.NetState pick = null;
+            for (ProxyService.NetState st : ProxyService.states()) {
+                if (st.online && st.peers > 0 && st.virtualIp != null && !st.virtualIp.isEmpty()) {
+                    pick = st;
+                    break;
+                }
+            }
+            if (pick != null) {
+                autoVpnRetryAt = System.currentTimeMillis() + 30000;
+                startVpn(pick.id, true);
+                vpn = true;
+            }
+        }
+
         btnVpn.setText(vpn ? "关 VPN" : "开 VPN");
         btnVpn.setEnabled(run || vpn);
         btnVpn.setAlpha(run || vpn ? 1f : 0.45f);

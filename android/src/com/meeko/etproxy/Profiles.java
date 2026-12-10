@@ -71,6 +71,15 @@ public class Profiles {
         return sp(c).getBoolean(KEY_KEEP_ALIVE, true);
     }
 
+    /** 启动后自动建 VPN（默认开）：跟官方客户端一样，点一次启动就连上内网 */
+    public static boolean autoVpn(Context c) {
+        return sp(c).getBoolean("auto_vpn", true);
+    }
+
+    public static void setAutoVpn(Context c, boolean v) {
+        sp(c).edit().putBoolean("auto_vpn", v).apply();
+    }
+
     public static void setKeepAlive(Context c, boolean v) {
         sp(c).edit().putBoolean(KEY_KEEP_ALIVE, v).apply();
     }
