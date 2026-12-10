@@ -18,7 +18,7 @@ import android.widget.TextView;
 public class ProfileActivity extends Activity {
 
     private long editingId = 0;
-    private EditText etDisplay, etNet, etSecret, etPeers, etIpv4, etSubnet, etListen, etMtu, etExit;
+    private EditText etDisplay, etNet, etSecret, etPeers, etIpv4, etSubnet, etRoutes, etListen, etMtu, etExit;
     private boolean multiThread = true, privateMode = false, latencyFirst = false, enableP2p = true, enabled = true;
     private boolean enableExitNode = false, disableEncryption = false, p2pOnly = false;
 
@@ -41,6 +41,7 @@ public class ProfileActivity extends Activity {
         etPeers.setText(p.peers);
         etIpv4.setText(p.ipv4);
         etSubnet.setText(p.subnetProxy);
+        etRoutes.setText(p.routes);
         etListen.setText(String.valueOf(p.listenPort));
         etMtu.setText(p.mtu > 0 ? String.valueOf(p.mtu) : "");
         multiThread = p.multiThread;
@@ -97,6 +98,9 @@ public class ProfileActivity extends Activity {
         net2.addView(Ui.spacerH(this, 10));
         etSubnet = Ui.input(this, "例如 192.168.1.0/24，多个逗号分隔");
         net2.addView(Ui.field(this, "子网代理（把本机所在网段导出给其他节点）", etSubnet));
+        net2.addView(Ui.spacerH(this, 10));
+        etRoutes = Ui.input(this, "例如 192.168.1.0/24，多个逗号分隔");
+        net2.addView(Ui.field(this, "访问路由（要访问对端内网时填这里，只加进 VPN 路由）", etRoutes));
         root.addView(net2);
 
         root.addView(Ui.sectionTitle(this, "高级 EasyTier 选项"));
@@ -198,6 +202,7 @@ public class ProfileActivity extends Activity {
     private void doSave(Profile p) {
         p.ipv4 = etIpv4.getText().toString().trim();
         p.subnetProxy = etSubnet.getText().toString().trim();
+        p.routes = etRoutes.getText().toString().trim();
         p.listenPort = parseInt(etListen.getText().toString(), 11010);
         p.mtu = parseInt(etMtu.getText().toString(), 0);
         p.multiThread = multiThread;

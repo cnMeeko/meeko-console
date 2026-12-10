@@ -129,6 +129,11 @@ public class EtVpnService extends VpnService {
             String c = ProxyService.normalizeCidr(cidr);
             if (c.contains("/")) routes.add(c);
         }
+        // 3) 「访问路由」：只想访问对端内网、不对外声明自己代理这些网段时填这里
+        for (String cidr : p.routeList()) {
+            String c = ProxyService.normalizeCidr(cidr);
+            if (c.contains("/")) routes.add(c);
+        }
         for (String r : routes) {
             int slash = r.indexOf('/');
             try {

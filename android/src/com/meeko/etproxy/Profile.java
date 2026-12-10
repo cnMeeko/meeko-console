@@ -20,6 +20,8 @@ public class Profile {
     public String peers = "";
     /** 虚拟 IPv4，留空则由 EasyTier DHCP 分配 */
     public String ipv4 = "";
+    /** 访问路由：本机要访问的对端内网网段，只加进 VPN 路由表，不向网络导出 */
+    public String routes = "";
     /** 子网代理，如 192.168.1.0/24，可多个逗号分隔，留空关闭 */
     public String subnetProxy = "";
     /** 监听端口，0 表示不监听（仅主动出站） */
@@ -55,6 +57,7 @@ public class Profile {
         p.peers = peers;
         p.ipv4 = ipv4;
         p.subnetProxy = subnetProxy;
+        p.routes = routes;
         p.listenPort = listenPort;
         p.mtu = mtu;
         p.multiThread = multiThread;
@@ -233,9 +236,18 @@ public class Profile {
     }
 
     public List<String> subnetList() {
+        return splitCidr(subnetProxy);
+    }
+
+    /** 本机要访问的对端内网网段（只进 VPN 路由表） */
+    public List<String> routeList() {
+        return splitCidr(routes);
+    }
+
+    public static List<String> splitCidr(String rawAll) {
         List<String> out = new ArrayList<>();
-        if (subnetProxy == null) return out;
-        for (String raw : subnetProxy.split("[,，;；\\n\\s]+")) {
+        if (rawAll == null) return out;
+        for (String raw : rawAll.split("[,，;；\\n\\s]+")) {
             String p = raw.trim();
             if (!p.isEmpty()) out.add(p);
         }
@@ -252,6 +264,7 @@ public class Profile {
             o.put("peers", peers);
             o.put("ipv4", ipv4);
             o.put("subnetProxy", subnetProxy);
+            o.put("routes", routes);
             o.put("listenPort", listenPort);
             o.put("mtu", mtu);
             o.put("multiThread", multiThread);
@@ -279,6 +292,7 @@ public class Profile {
         p.peers = o.optString("peers", "");
         p.ipv4 = o.optString("ipv4", "");
         p.subnetProxy = o.optString("subnetProxy", "");
+        p.routes = o.optString("routes", "");
         p.listenPort = o.optInt("listenPort", 11010);
         p.mtu = o.optInt("mtu", 0);
         p.multiThread = o.optBoolean("multiThread", true);
