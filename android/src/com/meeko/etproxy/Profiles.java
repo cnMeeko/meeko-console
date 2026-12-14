@@ -71,13 +71,17 @@ public class Profiles {
         return sp(c).getBoolean(KEY_KEEP_ALIVE, true);
     }
 
-    /** 启动后自动建 VPN（默认开）：跟官方客户端一样，点一次启动就连上内网 */
+    /**
+     * 启动后自动建 VPN：点「启动」即申请 VPN 授权、入网后自动建 TUN；停止 EasyTier 自动关 VPN。
+     * 不再提供手动 VPN 开关，这里固定返回 true，旧版本写入的关闭偏好也被忽略。
+     */
     public static boolean autoVpn(Context c) {
-        return sp(c).getBoolean("auto_vpn", true);
+        return true;
     }
 
     public static void setAutoVpn(Context c, boolean v) {
-        sp(c).edit().putBoolean("auto_vpn", v).apply();
+        // 保留方法仅为兼容旧调用；VPN 现在纯自动，不再允许关闭
+        sp(c).edit().putBoolean("auto_vpn", true).apply();
     }
 
     public static void setKeepAlive(Context c, boolean v) {

@@ -17,6 +17,7 @@ import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.InetSocketAddress;
 import java.net.Proxy;
+import java.net.Socket;
 import java.net.URL;
 import java.security.MessageDigest;
 import java.util.ArrayList;
@@ -236,12 +237,80 @@ public class UpdateManager {
         return MIRROR_NAMES[mirrorIndex(c)];
     }
 
-    private static String[] mirrors(Context c) {
+    /**
+     * 更新通道顺序：海外直连优先；国内则直连排最后，镜像按 TCP 连接延迟从快到慢排，
+     * 下载时先试最快的那条，不通再依次降级。
+     */
+    private static List<String> mirrors(Context c) {
         int i = mirrorIndex(c);
+        List<String> base = new ArrayList<>();
         if (i == 0) {
-            return new String[]{"", "https://gh-proxy.com/", "https://ghfast.top/", "https://ghproxy.net/"};
+            base.add("");
+            base.add("https://gh-proxy.com/");
+            base.add("https://ghfast.top/");
+            base.add("https://ghproxy.net/");
+        } else {
+            base.add(MIRROR_PREFIX[i]);
         }
-        return new String[]{MIRROR_PREFIX[i]};
+        if (!isDomestic(c)) return base;
+
+        List<String> mirrorList = new ArrayList<>();
+        String direct = "";
+        for (String m : base) {
+            if (m.isEmpty()) direct = m;
+            else mirrorList.add(m);
+        }
+        java.util.Collections.sort(mirrorList, (a, b) -> Long.compare(pingMs(mirrorHost(a)), pingMs(mirrorHost(b))));
+        List<String> out = new ArrayList<>(mirrorList);
+        out.add(direct);
+        return out;
+    }
+
+    private static volatile Boolean domesticCache = null;
+
+    /** 是否国内 IP：先查地理位置；取不到时按「直连 GitHub 不通即国内」兜底。 */
+    private static boolean isDomestic(Context c) {
+        if (domesticCache != null) return domesticCache;
+        boolean dom;
+        try {
+            HttpURLConnection g = (HttpURLConnection) new URL("https://ipinfo.io/country").openConnection(Proxy.NO_PROXY);
+            g.setConnectTimeout(2000);
+            g.setReadTimeout(2000);
+            String country = readAll(g).trim();
+            dom = "CN".equalsIgnoreCase(country);
+        } catch (Exception e) {
+            dom = pingMs("github.com") > 5_000_000L;
+        }
+        domesticCache = dom;
+        return dom;
+    }
+
+    /** 测 TCP 443 连接耗时（毫秒）；失败返回一个很大的值，排到最后。 */
+    private static long pingMs(String host) {
+        if (host == null || host.isEmpty()) return 0;
+        long t0 = System.currentTimeMillis();
+        Socket s = new Socket();
+        try {
+            s.connect(InetSocketAddress.createUnresolved(host, 443), 1500);
+            return System.currentTimeMillis() - t0;
+        } catch (Exception e) {
+            return 9_999_999L;
+        } finally {
+            try {
+                s.close();
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
+    private static String mirrorHost(String prefix) {
+        if (prefix == null || prefix.isEmpty()) return "";
+        String h = prefix;
+        int i = h.indexOf("://");
+        if (i >= 0) h = h.substring(i + 3);
+        int slash = h.indexOf('/');
+        if (slash >= 0) h = h.substring(0, slash);
+        return h;
     }
 
     // ---------- 网络：直连 -> 用户代理 -> 本机转发端口 ----------

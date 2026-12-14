@@ -1273,6 +1273,13 @@ public class ProxyService extends Service {
         forwardOn = false;
         stopSessions();
         releaseLocks();
+        // 停止 EasyTier 一并关掉 VPN：不依赖界面还在前台，服务被直接停止时也要释放 TUN
+        try {
+            Intent vi = new Intent(this, EtVpnService.class);
+            vi.setAction(EtVpnService.ACTION_STOP);
+            startService(vi);
+        } catch (Exception ignored) {
+        }
         statusText = "已停止";
         log("已停止");
         notifyStatus(statusText);

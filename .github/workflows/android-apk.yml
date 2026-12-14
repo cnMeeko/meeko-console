@@ -140,7 +140,7 @@ jobs:
           ls -lh dist
           if ! gh release view "$TAG" >/dev/null 2>&1; then
             gh release create "$TAG" --title "EasyTier面板 ${V}" \
-              --notes "Android APK ${V}：修连接状态误报（填错节点也显示已连接）、转发端口 1080→10800、连不上自愈。" || true
+              --notes "Android APK ${V}：VPN 纯自动（启动自动开、停止自动关）；新增 40000-50000 临时本地端口转发（空闲 5 分钟释放）；OTA 国内自动选最快加速镜像。" || true
           fi
           gh release view "$TAG" >/dev/null 2>&1 || sleep 10
           gh release upload "$TAG" dist/*.apk dist/SHA256SUMS.txt --clobber

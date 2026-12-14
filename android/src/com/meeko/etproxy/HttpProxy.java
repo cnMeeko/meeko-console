@@ -43,6 +43,32 @@ public class HttpProxy {
     private volatile boolean running;
     private final List<ServerSocket> fixedServers = new ArrayList<>();
 
+    /** 临时端口转发：本机 40000-50000 随机端口 → EasyTier 网络里的 host:targetPort，空闲超时自动释放 */
+    private static final int TEMP_PORT_MIN = 40000;
+    private static final int TEMP_PORT_MAX = 50000;
+    private final Map<String, TempFwd> temps = new LinkedHashMap<>();
+    private final java.util.Random tempRand = new java.util.Random();
+    private Thread sweeper;
+
+    /** 一条临时转发映射的运行态 */
+    private static class TempFwd {
+        final String host;
+        final int targetPort;
+        final int localPort;
+        final ServerSocket ss;
+        volatile long lastActive;
+        volatile int active;
+        volatile boolean dead;
+
+        TempFwd(String host, int targetPort, int localPort, ServerSocket ss) {
+            this.host = host;
+            this.targetPort = targetPort;
+            this.localPort = localPort;
+            this.ss = ss;
+            this.lastActive = System.currentTimeMillis();
+        }
+    }
+
     public HttpProxy(int port, int socksPort, Log log) {
         this(port, new int[]{socksPort}, log);
     }
@@ -75,10 +101,16 @@ public class HttpProxy {
             }
         }, "http-proxy-accept");
         t.start();
+        startTempSweeper();
     }
 
     public synchronized void stop() {
         running = false;
+        if (sweeper != null) {
+            sweeper.interrupt();
+            sweeper = null;
+        }
+        for (TempFwd t : new ArrayList<>(temps.values())) removeTemp(t);
         try {
             if (server != null) server.close();
         } catch (IOException ignored) {
@@ -124,6 +156,132 @@ public class HttpProxy {
         }
         if (!fixedServers.isEmpty()) log.log("手动转发已停止（" + fixedServers.size() + " 条）");
         fixedServers.clear();
+    }
+
+    // ---------- 临时端口转发（40000-50000，空闲 5 分钟释放） ----------
+
+    /** 确保到 host:targetPort 的临时本地端口已存在；返回分配到的本地端口。 */
+    public synchronized int ensureTemp(String host, int targetPort) throws IOException {
+        String key = host + ":" + targetPort;
+        TempFwd old = temps.get(key);
+        if (old != null && !old.dead) {
+            old.lastActive = System.currentTimeMillis();
+            return old.localPort;
+        }
+        IOException last = null;
+        for (int attempt = 0; attempt < 200; attempt++) {
+            int candidate = TEMP_PORT_MIN + tempRand.nextInt(TEMP_PORT_MAX - TEMP_PORT_MIN + 1);
+            ServerSocket ss = new ServerSocket();
+            ss.setReuseAddress(true);
+            try {
+                ss.bind(new InetSocketAddress("0.0.0.0", candidate), 50);
+            } catch (IOException e) {
+                closeQuietlySocket(ss);
+                last = e;
+                continue;
+            }
+            TempFwd t = new TempFwd(host, targetPort, candidate, ss);
+            temps.put(key, t);
+            launchTemp(t);
+            log.log("临时转发已监听 0.0.0.0:" + candidate + " → " + host + ":" + targetPort
+                    + "（临时，空闲 5 分钟释放）");
+            return candidate;
+        }
+        throw new IOException("40000-50000 临时端口均被占用", last);
+    }
+
+    private void launchTemp(final TempFwd t) {
+        Thread th = new Thread(() -> {
+            while (running && !t.ss.isClosed()) {
+                try {
+                    final Socket c = t.ss.accept();
+                    t.active++;
+                    Thread h = new Thread(() -> tempHandle(t, c));
+                    h.setDaemon(true);
+                    h.start();
+                } catch (IOException e) {
+                    if (!t.ss.isClosed()) log.log("临时转发 accept 失败: " + e.getMessage());
+                }
+            }
+        }, "temp-fwd-" + t.localPort);
+        th.setDaemon(true);
+        th.start();
+    }
+
+    private void tempHandle(TempFwd t, Socket client) {
+        Socket upstream = null;
+        try {
+            client.setSoTimeout(IDLE_MS);
+            upstream = connect(t.host, t.targetPort);
+            upstream.setSoTimeout(IDLE_MS);
+            t.lastActive = System.currentTimeMillis();
+            log.log("临时转发 " + t.localPort + " → " + t.host + ":" + t.targetPort + " 已连接");
+            pumpBoth(client, upstream);
+        } catch (IOException e) {
+            log.log("临时转发 " + t.localPort + " → " + t.host + ":" + t.targetPort + " 失败: " + e.getMessage());
+        } finally {
+            closeQuietly(upstream);
+            closeQuietly(client);
+            synchronized (this) {
+                t.active--;
+                t.lastActive = System.currentTimeMillis();
+            }
+        }
+    }
+
+    private void startTempSweeper() {
+        sweeper = new Thread(() -> {
+            while (running) {
+                try {
+                    Thread.sleep(30_000);
+                } catch (InterruptedException ignored) {
+                    return;
+                }
+                long now = System.currentTimeMillis();
+                List<TempFwd> expired = new ArrayList<>();
+                synchronized (this) {
+                    for (TempFwd t : temps.values()) {
+                        if (t.active <= 0 && now - t.lastActive > IDLE_MS) expired.add(t);
+                    }
+                    for (TempFwd t : expired) removeTemp(t);
+                }
+                for (TempFwd t : expired) {
+                    log.log("临时转发 " + t.localPort + " 空闲超时已释放 → " + t.host + ":" + t.targetPort);
+                }
+            }
+        }, "temp-fwd-sweeper");
+        sweeper.setDaemon(true);
+        sweeper.start();
+    }
+
+    private synchronized void removeTemp(TempFwd t) {
+        if (t == null || t.dead) return;
+        t.dead = true;
+        closeQuietlySocket(t.ss);
+        for (java.util.Iterator<TempFwd> it = temps.values().iterator(); it.hasNext(); ) {
+            if (it.next() == t) it.remove();
+        }
+    }
+
+    /** 当前临时映射的 HTML 摘要，供控制端口首页 / 跳转页展示。 */
+    public synchronized String tempSummaryHtml() {
+        if (temps.isEmpty()) return "";
+        StringBuilder sb = new StringBuilder("<p>临时本地端口（空闲 5 分钟释放）：</p><ul>");
+        for (TempFwd t : temps.values()) {
+            sb.append("<li><code>127.0.0.1:").append(t.localPort)
+              .append("</code> → ").append(t.host).append(':').append(t.targetPort)
+              .append("（局域网也可用 <code>").append(lanIp).append(':').append(t.localPort).append("</code>）</li>");
+        }
+        sb.append("</ul>");
+        return sb.toString();
+    }
+
+    private static void closeQuietlySocket(ServerSocket s) {
+        if (s == null) return;
+        try {
+            s.close();
+        } catch (IOException ignored) {
+        }
     }
 
     private void fixedHandle(Socket client, String host, int targetPort, int localPort) {
@@ -255,9 +413,9 @@ public class HttpProxy {
                     path = "/";
                 }
                 if (hostport.isEmpty()) {
-                    // 根路径：给出使用说明
+                    // 根路径：给出使用说明 + 当前临时端口映射
                     String ip = HttpProxy.lanIp;
-                    writeSimple(cout, 200, helpPage(ip));
+                    writeSimple(cout, 200, helpPage(ip) + tempSummaryHtml());
                     return;
                 }
                 if (!HOSTPORT.matcher(hostport).matches()) {
@@ -269,10 +427,23 @@ public class HttpProxy {
                 targetPort = Integer.parseInt(hp[1]);
                 prefixMode = true;
                 if (!hadSlash) {
-                    // 与 meeko 相同的 302 补斜杠，保证相对路径可用
+                    // 为该目标分配一个 40000-50000 的临时本地端口：访问 127.0.0.1:临时端口 即经 EasyTier(P2P) 到 host:targetPort
                     String ip = HttpProxy.lanIp;
                     String loc = "http://" + ip + ":" + port + "/" + hostport + "/";
-                    byte[] body = ("正在跳转 <a href=\"" + loc + "\">" + loc + "</a>").getBytes(Charset.forName("UTF-8"));
+                    int tempPort = -1;
+                    try {
+                        tempPort = ensureTemp(host, targetPort);
+                    } catch (Exception e) {
+                        log.log("临时端口分配失败: " + e.getMessage());
+                    }
+                    StringBuilder bodyHtml = new StringBuilder();
+                    bodyHtml.append("正在跳转 <a href=\"").append(loc).append("\">").append(loc).append("</a>");
+                    if (tempPort > 0) {
+                        bodyHtml.append("<br>临时本地端口：<code>127.0.0.1:").append(tempPort)
+                                .append("</code> → ").append(host).append(':').append(targetPort)
+                                .append("（局域网用 <code>").append(ip).append(':').append(tempPort).append("</code>，空闲 5 分钟释放）");
+                    }
+                    byte[] body = bodyHtml.toString().getBytes(Charset.forName("UTF-8"));
                     cout.write(("HTTP/1.1 302 Found\r\nLocation: " + loc + "\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: "
                             + body.length + "\r\nConnection: close\r\n\r\n").getBytes(LATIN1));
                     cout.write(body);
@@ -284,6 +455,14 @@ public class HttpProxy {
                 return;
             }
 
+            // 前缀方式访问的目标：顺带确保临时本地端口映射存在（绝对 URI / CONNECT 代理模式不占临时端口）
+            if (prefixMode) {
+                try {
+                    ensureTemp(host, targetPort);
+                } catch (Exception e) {
+                    log.log("临时端口分配失败: " + e.getMessage());
+                }
+            }
             upstream = connect(host, targetPort);
 
             StringBuilder sb = new StringBuilder();
